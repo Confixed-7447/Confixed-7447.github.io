@@ -63,3 +63,12 @@ footer{background:var(--black);color:#ccc;padding:2.2rem 1.2rem 1.4rem;border-to
 .foot{max-width:1100px;margin:0 auto;display:flex;flex-wrap:wrap;gap:2rem;justify-content:space-between}
 .foot h4{color:#fff;margin-bottom:.5rem}.foot a{display:block;color:#ccc;text-decoration:none;margin:.25rem 0}.foot a:hover{color:var(--teal)}
 .copy{text-align:center;margin-top:1.5rem;padding-top:1rem;border-top:1px solid #333}
+
+nav a.emp{border:2px solid var(--black);padding:.3rem .9rem;border-radius:5px}
+nav a.emp:hover,nav a.emp.active{background:var(--teal);border-color:var(--teal);color:#fff}
+.tm{font-size:.6rem;font-weight:700;margin-left:3px;align-self:flex-start;margin-top:4px;color:var(--black);letter-spacing:.5px}
+select{width:100%;padding:.7rem;border:1px solid #ccd6d6;border-radius:6px;font:inherit;background:#fff}
+select:focus{outline:2px solid var(--teal);border-color:var(--teal)}
+nav{gap:1rem}nav a{font-size:.9rem}
+@media(max-width:1100px) and (min-width:801px){nav{gap:.7rem}nav a{font-size:.82rem}.logo img{height:44px}nav a.emp,nav a.dealer{padding:.3rem .6rem}}
+@media(max-width:800px){nav a.emp{margin:.6rem .6rem 0;text-align:center}}

@@ -57,4 +57,18 @@ document.addEventListener("DOMContentLoaded",function(){
     n.style.display="block";
     n.textContent="The dealer portal is being set up. Please request dealer access on WhatsApp or email support@confixed.com.";
   };
+
+  var kf=document.getElementById("careerForm");
+  if(kf)kf.onsubmit=function(e){
+    e.preventDefault();
+    var m="Hello ConFixed,\nI am interested in careers.\nName: "+document.getElementById("kn").value+"\nPhone: "+document.getElementById("kp").value+"\nArea: "+document.getElementById("kr").value+"\nAbout me: "+document.getElementById("km").value;
+    window.open("https://wa.me/918001513568?text="+encodeURIComponent(m),"_blank");
+  };
+  var ef=document.getElementById("empForm");
+  if(ef)ef.onsubmit=function(e){
+    e.preventDefault();
+    var n=document.getElementById("empNote");
+    n.style.display="block";
+    n.textContent="The employee portal is being set up. Please contact your manager or email support@confixed.com for access.";
+  };
 });
