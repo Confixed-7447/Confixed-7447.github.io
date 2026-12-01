@@ -394,9 +394,19 @@ async function adminAction({ request, env }) {
 // ---------- Router ----------
 async function handlePing({ env }) {
   // Shows only true/false, never the secret values. Use it to check your setup.
+  let tables = false;
+  if (env.DB) {
+    try {
+      await env.DB.prepare('SELECT 1 FROM dealers LIMIT 1').first();
+      await env.DB.prepare('SELECT 1 FROM otps LIMIT 1').first();
+      await env.DB.prepare('SELECT 1 FROM sessions LIMIT 1').first();
+      tables = true;
+    } catch (e) { tables = false; }
+  }
   return json({
     ok: true,
     database: !!env.DB,
+    tables,
     otpSecret: !!env.OTP_SECRET,
     adminToken: !!env.ADMIN_TOKEN,
     otpRequired: env.OTP_REQUIRED !== 'false',
@@ -428,7 +438,11 @@ export async function onRequest({ request, env }) {
   try {
     return await handler({ request, env });
   } catch (e) {
-    console.error('Unhandled error', e && e.message);
+    const msg = String((e && e.message) || e);
+    console.error('Unhandled error:', msg);
+    if (/no such table/i.test(msg)) {
+      return json({ error: 'Database tables are missing. Run schema.sql in the D1 console.' }, 503);
+    }
     return json({ error: 'Server error.' }, 500);
   }
 }
