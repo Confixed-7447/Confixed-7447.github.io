@@ -24,25 +24,32 @@
     <a href="dealer-login.html" class="dealer active">Dealer Login</a>
   </nav>
 </header>
-
-<div class="hero page-hero"><h1>Dealer Login</h1><p>Access the ConFixed dealer portal.</p></div>
+<div class="hero page-hero"><h1>Dealer Login</h1><p>Approved ConFixed dealers can sign in here.</p></div>
 <div class="wrap login-wrap">
   <div class="two">
-    <form class="box" id="loginForm">
-      <h3>Sign in to Dealer Portal</h3>
-      <label for="du">Dealer ID / Email</label><input id="du" autocomplete="username" required>
-      <label for="dp">Password</label><input id="dp" type="password" autocomplete="current-password" required>
-      <button class="btn" type="submit">Login</button>
-      <div class="note" id="loginNote"></div>
-    </form>
     <div class="box">
-      <h3>Dealer Benefits</h3>
-      <ul class="perks"><li>Dealer pricing and offers</li><li>Place and track orders</li><li>Product catalogues and technical data</li><li>Dedicated support</li></ul>
-      <a class="btn wa" href="https://wa.me/918001513568?text=Hello%20ConFixed%2C%20I%20want%20to%20become%20a%20dealer." target="_blank" rel="noopener">Request Dealer Access</a>
+      <form id="dLoginForm">
+        <h3>Sign in</h3>
+        <label for="di">Dealer ID</label><input id="di" placeholder="CF-XXXXXX" autocomplete="username" required>
+        <label for="dpw">Password</label><input id="dpw" type="password" autocomplete="current-password" required>
+        <button class="btn" type="submit">Login</button>
+        <div class="note" id="loginNote"></div>
+      </form>
+      <form id="dOtpForm" style="display:none">
+        <h3>Enter OTP</h3>
+        <p id="otpHint"></p>
+        <label for="otp">6-digit OTP</label><input id="otp" inputmode="numeric" maxlength="6" autocomplete="one-time-code" required>
+        <button class="btn" type="submit">Verify and Login</button>
+        <div class="note" id="otpNote"></div>
+      </form>
+    </div>
+    <div class="box">
+      <h3>New dealer?</h3>
+      <ol class="steps"><li>Register your shop details</li><li>ConFixed verifies your registration</li><li>Once approved, you can log in</li></ol>
+      <a class="btn dark" href="dealer-register.html">Register as a Dealer</a>
     </div>
   </div>
 </div>
-
 <footer>
   <div class="foot">
     <div><h4>ConFixed</h4><p>Build Stronger, Finish Better</p></div>
@@ -52,5 +59,6 @@
   <div class="copy">&copy; 2026 <strong>ConFixed Buildochem</strong>. All rights reserved.</div>
 </footer>
 <script src="script.js"></script>
+<script src="dealer.js"></script>
 </body>
 </html>

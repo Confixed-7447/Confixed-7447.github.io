@@ -72,3 +72,12 @@ select:focus{outline:2px solid var(--teal);border-color:var(--teal)}
 nav{gap:1rem}nav a{font-size:.9rem}
 @media(max-width:1100px) and (min-width:801px){nav{gap:.7rem}nav a{font-size:.82rem}.logo img{height:44px}nav a.emp,nav a.dealer{padding:.3rem .6rem}}
 @media(max-width:800px){nav a.emp{margin:.6rem .6rem 0;text-align:center}}
+.note.ok{background:#e6f7f7;border-left-color:#009999}
+.note.err{background:#fdecea;border-left-color:#c0392b}
+.dealer-id{font:700 1.6rem monospace;letter-spacing:2px;background:#f4f8f8;border:2px dashed #009999;border-radius:8px;padding:.6rem;text-align:center;margin:1rem 0;user-select:all}
+.steps{list-style:none;counter-reset:s}
+.steps li{counter-increment:s;padding:.6rem 0 .6rem 2.5rem;position:relative;border-bottom:1px dashed #e3eaea;font-weight:600}
+.steps li::before{content:counter(s);position:absolute;left:0;top:.55rem;width:1.7rem;height:1.7rem;border-radius:50%;background:#009999;color:#fff;text-align:center;font-weight:700;font-size:.9rem;line-height:1.7rem}
+a.btn{text-align:center}
+.box .btn.dark{background:#111}.box .btn.dark:hover{background:#333}
+.dash p{margin:.45rem 0}

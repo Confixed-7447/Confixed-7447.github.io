@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="robots" content="noindex, nofollow">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Dealer Dashboard | ConFixed - Build Stronger, Finish Better</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <a href="index.html" class="logo">
+    <img src="file_000000000f1882128d5e4441aa72ca8b.png" alt="ConFixed" onerror="this.parentNode.classList.add('noimg')">
+    <span class="logo-text"><b>CON</b>Fixed</span>
+    <sup class="tm">TM</sup>
+  </a>
+  <button class="menu-btn" id="menuBtn" aria-label="Menu">⋮</button>
+  <nav id="nav">
+    <a href="index.html">Home</a>
+    <a href="products.html">Products</a>
+    <a href="about.html">About Us</a>
+    <a href="careers.html">Careers</a>
+    <a href="contact.html">Contact</a>
+    <a href="employee-login.html" class="emp">Employee Login</a>
+    <a href="dealer-login.html" class="dealer active">Dealer Login</a>
+  </nav>
+</header>
+<div class="hero page-hero"><h1>Dealer Dashboard</h1><p>Welcome to the ConFixed dealer area.</p></div>
+<div class="wrap login-wrap">
+  <p id="checking" style="text-align:center">Checking your login...</p>
+  <div id="dash" class="dash" style="display:none">
+    <div class="two">
+      <div class="box">
+        <h3>Your Account</h3>
+        <p><strong>Name:</strong> <span id="dName"></span></p>
+        <p><strong>Shop:</strong> <span id="dShop"></span></p>
+        <p><strong>Dealer ID:</strong> <span id="dId"></span></p>
+        <button class="btn dark" id="dLogout" type="button">Logout</button>
+      </div>
+      <div class="box">
+        <h3>Quick Actions</h3>
+        <a class="btn" href="products.html">View Products</a>
+        <a class="btn wa" id="dOrder" target="_blank" rel="noopener" href="#">Place an Order on WhatsApp</a>
+        <a class="btn dark" href="contact.html">Contact Support</a>
+      </div>
+    </div>
+  </div>
+</div>
+<footer>
+  <div class="foot">
+    <div><h4>ConFixed</h4><p>Build Stronger, Finish Better</p></div>
+    <div><h4>Pages</h4><a href="index.html">Home</a><a href="products.html">Products</a><a href="about.html">About Us</a><a href="contact.html">Contact</a><a href="careers.html">Careers</a><a href="employee-login.html">Employee Login</a><a href="dealer-login.html">Dealer Login</a></div>
+    <div><h4>Contact</h4><a href="mailto:support@confixed.com">support@confixed.com</a><a href="https://wa.me/918001513568" target="_blank" rel="noopener">+91 8001513568</a></div>
+  </div>
+  <div class="copy">&copy; 2026 <strong>ConFixed Buildochem</strong>. All rights reserved.</div>
+</footer>
+<script src="script.js"></script>
+<script src="dealer.js"></script>
+</body>
+</html>

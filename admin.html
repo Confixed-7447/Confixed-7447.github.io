@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex, nofollow">
+<title>Admin | ConFixed</title>
+<style>
+:root{--teal:#009999;--teal-d:#007777;--black:#111;--bg:#f4f8f8;--gray:#555;--red:#c0392b}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:'Segoe UI',Tahoma,Verdana,sans-serif;background:var(--bg);color:var(--black);line-height:1.5}
+header{background:var(--black);color:#fff;padding:.8rem 1.2rem;display:flex;justify-content:space-between;align-items:center;border-bottom:4px solid var(--teal)}
+header h1{font-size:1.1rem}header h1 span{color:var(--teal)}
+button{font:inherit;cursor:pointer;border:0;border-radius:6px;padding:.5rem 1rem;font-weight:700}
+.primary{background:var(--teal);color:#fff}.primary:hover{background:var(--teal-d)}
+.ghost{background:transparent;color:#fff;border:1px solid #666}
+.wrap{max-width:900px;margin:0 auto;padding:1.2rem}
+.box{background:#fff;border-radius:8px;padding:1.5rem;box-shadow:0 4px 12px rgba(0,0,0,.06);border-top:4px solid var(--teal)}
+input{width:100%;padding:.7rem;border:1px solid #ccd6d6;border-radius:6px;font:inherit;margin:.5rem 0 1rem}
+input:focus{outline:2px solid var(--teal)}
+.tabs{display:flex;flex-wrap:wrap;gap:.5rem;margin-bottom:1rem}
+.tabs button{background:#fff;color:var(--teal);border:2px solid var(--teal);border-radius:30px;padding:.35rem 1rem}
+.tabs button.on{background:var(--teal);color:#fff}
+.card{background:#fff;border-radius:8px;padding:1rem 1.2rem;margin-bottom:.9rem;box-shadow:0 2px 8px rgba(0,0,0,.06);border-left:5px solid var(--teal)}
+.card.pending{border-color:#e0a800}.card.rejected,.card.suspended{border-color:var(--red)}
+.card h3{font-size:1.05rem}.card .id{font:600 .85rem monospace;color:var(--teal-d)}
+.card p{color:var(--gray);font-size:.92rem;margin:.15rem 0}
+.badge{float:right;font-size:.75rem;font-weight:700;padding:.1rem .6rem;border-radius:20px;background:#eef;text-transform:uppercase}
+.acts{margin-top:.7rem;display:flex;flex-wrap:wrap;gap:.5rem}
+.acts button{padding:.4rem .9rem;font-size:.9rem}
+.ok{background:var(--teal);color:#fff}.bad{background:var(--red);color:#fff}
+a.wa{background:#25D366;color:#fff;text-decoration:none;padding:.4rem .9rem;border-radius:6px;font-weight:700;font-size:.9rem}
+#msg{margin:.8rem 0;padding:.7rem 1rem;border-radius:6px;display:none;font-size:.92rem}
+#msg.err{display:block;background:#fdecea;border-left:4px solid var(--red)}
+#msg.good{display:block;background:#e6f7f7;border-left:4px solid var(--teal)}
+.empty{text-align:center;color:var(--gray);padding:2rem}
+</style>
+</head>
+<body>
+<header>
+  <h1><span>CON</span>Fixed &middot; Admin</h1>
+  <button class="ghost" id="logoutBtn" style="display:none">Logout</button>
+</header>
+<div class="wrap">
+  <div id="msg"></div>
+
+  <div class="box" id="loginBox">
+    <h2>Admin Login</h2>
+    <label for="tok">Admin token</label>
+    <input id="tok" type="password" autocomplete="off" placeholder="Paste your ADMIN_TOKEN">
+    <button class="primary" id="loginBtn">Enter</button>
+  </div>
+
+  <div id="panel" style="display:none">
+    <div class="tabs" id="tabs"></div>
+    <div id="list"></div>
+  </div>
+</div>
+
+<script>
+var token = sessionStorage.getItem('cf_admin') || '';
+var current = 'pending';
+var STATUSES = ['pending', 'active', 'suspended', 'rejected', 'all'];
+function $(id) { return document.getElementById(id); }
+
+function show(text, ok) {
+  var m = $('msg');
+  m.textContent = text;
+  m.className = ok ? 'good' : 'err';
+  if (ok) setTimeout(function () { m.className = ''; m.textContent = ''; }, 3500);
+}
+function clearMsg() { $('msg').className = ''; $('msg').textContent = ''; }
+
+async function api(method, path, body) {
+  var r = await fetch(path, {
+    method: method,
+    headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' },
+    body: body ? JSON.stringify(body) : undefined
+  });
+  var data = {};
+  try { data = await r.json(); } catch (e) {}
+  return { status: r.status, data: data };
+}
+
+function makeTabs() {
+  var t = $('tabs');
+  t.innerHTML = '';
+  STATUSES.forEach(function (s) {
+    var b = document.createElement('button');
+    b.textContent = s.charAt(0).toUpperCase() + s.slice(1);
+    if (s === current) b.className = 'on';
+    b.onclick = function () { current = s; makeTabs(); load(); };
+    t.appendChild(b);
+  });
+}
+
+function line(parent, label, value) {
+  var p = document.createElement('p');
+  var b = document.createElement('strong');
+  b.textContent = label + ': ';
+  p.appendChild(b);
+  p.appendChild(document.createTextNode(value));
+  parent.appendChild(p);
+}
+
+function button(text, cls, fn) {
+  var b = document.createElement('button');
+  b.textContent = text;
+  b.className = cls;
+  b.onclick = fn;
+  return b;
+}
+
+async function act(id, action) {
+  if ((action === 'reject' || action === 'suspend') && !confirm(action + ' ' + id + '?')) return;
+  var r = await api('POST', '/api/admin/dealers', { dealerId: id, action: action });
+  if (r.status === 200) { show(id + ' is now ' + r.data.status + '.', true); load(); }
+  else show(r.data.error || 'Action failed.', false);
+}
+
+function render(dealers) {
+  var list = $('list');
+  list.innerHTML = '';
+  if (!dealers.length) {
+    var e = document.createElement('div');
+    e.className = 'empty';
+    e.textContent = 'No dealers in this list.';
+    list.appendChild(e);
+    return;
+  }
+  dealers.forEach(function (d) {
+    var c = document.createElement('div');
+    c.className = 'card ' + d.status;
+    var badge = document.createElement('span');
+    badge.className = 'badge';
+    badge.textContent = d.status;
+    var h = document.createElement('h3');
+    h.textContent = d.shop_name;
+    var id = document.createElement('div');
+    id.className = 'id';
+    id.textContent = d.dealer_id;
+    c.appendChild(badge); c.appendChild(h); c.appendChild(id);
+    line(c, 'Name', d.name);
+    line(c, 'Phone', d.phone);
+    line(c, 'Address', d.address);
+    line(c, 'Registered', new Date(d.created_at).toLocaleString('en-IN'));
+    var a = document.createElement('div');
+    a.className = 'acts';
+    if (d.status === 'pending') {
+      a.appendChild(button('Approve', 'ok', function () { act(d.dealer_id, 'approve'); }));
+      a.appendChild(button('Reject', 'bad', function () { act(d.dealer_id, 'reject'); }));
+    } else if (d.status === 'active') {
+      a.appendChild(button('Suspend', 'bad', function () { act(d.dealer_id, 'suspend'); }));
+      var w = document.createElement('a');
+      w.className = 'wa'; w.target = '_blank'; w.rel = 'noopener';
+      w.textContent = 'WhatsApp dealer';
+      w.href = 'https://wa.me/91' + encodeURIComponent(d.phone) + '?text=' +
+        encodeURIComponent('Hello ' + d.name + ', your ConFixed dealer account (' + d.dealer_id + ') is approved. You can now log in.');
+      a.appendChild(w);
+    } else {
+      a.appendChild(button('Approve / Reactivate', 'ok', function () { act(d.dealer_id, 'approve'); }));
+    }
+    c.appendChild(a);
+    list.appendChild(c);
+  });
+}
+
+async function load() {
+  clearMsg();
+  var r = await api('GET', '/api/admin/dealers?status=' + current);
+  if (r.status === 401) { logout(); show('Wrong or expired admin token.', false); return; }
+  if (r.status !== 200) { show(r.data.error || 'Could not load dealers.', false); return; }
+  render(r.data.dealers || []);
+}
+
+function enter() {
+  $('loginBox').style.display = 'none';
+  $('panel').style.display = 'block';
+  $('logoutBtn').style.display = 'inline-block';
+  makeTabs();
+  load();
+}
+function logout() {
+  token = '';
+  sessionStorage.removeItem('cf_admin');
+  $('panel').style.display = 'none';
+  $('loginBox').style.display = 'block';
+  $('logoutBtn').style.display = 'none';
+  $('tok').value = '';
+}
+
+$('loginBtn').onclick = function () {
+  var v = $('tok').value.trim();
+  if (!v) return;
+  token = v;
+  sessionStorage.setItem('cf_admin', v);
+  enter();
+};
+$('tok').onkeydown = function (e) { if (e.key === 'Enter') $('loginBtn').onclick(); };
+$('logoutBtn').onclick = logout;
+if (token) enter();
+</script>
+</body>
+</html>
