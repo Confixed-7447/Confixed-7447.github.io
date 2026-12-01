@@ -201,18 +201,23 @@ async function handleLogin({ request, env }) {
   const body = await readJson(request);
   if (!body) return json({ error: 'Invalid request.' }, 400);
 
-  const dealerId = clean(body.dealerId, 20).toUpperCase();
+  // Dealers can log in with their mobile number OR their Dealer ID.
+  const loginId = clean(String(body.dealerId ?? body.login ?? ''), 30);
+  const loginPhone = normalizePhone(loginId);
   const password = typeof body.password === 'string' ? body.password.slice(0, 100) : '';
-  const BAD = () => json({ error: 'Invalid Dealer ID or password.' }, 401);
-  if (!dealerId || !password) return BAD();
+  const BAD = () => json({ error: 'Invalid mobile number / Dealer ID or password.' }, 401);
+  if (!loginId || !password) return BAD();
 
   const now = Date.now();
-  const dealer = await env.DB.prepare('SELECT * FROM dealers WHERE dealer_id = ?').bind(dealerId).first();
+  const dealer = loginPhone
+    ? await env.DB.prepare('SELECT * FROM dealers WHERE phone = ?').bind(loginPhone).first()
+    : await env.DB.prepare('SELECT * FROM dealers WHERE dealer_id = ?').bind(loginId.toUpperCase()).first();
 
   if (!dealer) {
-    await hashPassword(password); // keep response time similar for unknown IDs
+    await hashPassword(password); // keep response time similar for unknown accounts
     return BAD();
   }
+  const dealerId = dealer.dealer_id;
   if (dealer.locked_until > now) {
     return json({ error: 'Too many failed attempts. Try again in a few minutes.' }, 429);
   }
@@ -238,6 +243,9 @@ async function handleLogin({ request, env }) {
   if (dealer.status !== 'active') {
     return json({ error: 'Your account is not active. Please contact ConFixed.', status: dealer.status }, 403);
   }
+
+  // OTP step can be switched off (OTP_REQUIRED=false) until an SMS provider is connected.
+  if (env.OTP_REQUIRED === 'false') return startSession(env, dealer, now);
 
   // Create and send the OTP.
   if (!env.OTP_SECRET) return json({ error: 'Server is not configured.' }, 500);
@@ -300,14 +308,19 @@ async function handleVerifyOtp({ request, env }) {
     .bind(row.dealer_id).first();
   if (!dealer) return BAD();
 
-  const token = randomHex(32);
-  const tokenHash = await sha256Hex(token);
-  await env.DB.batch([
+  return startSession(env, dealer, now, [
     env.DB.prepare('UPDATE otps SET used = 1 WHERE challenge_id = ?').bind(challengeId),
-    env.DB.prepare('INSERT INTO sessions (token_hash, dealer_id, expires_at, created_at) VALUES (?, ?, ?, ?)')
-      .bind(tokenHash, dealer.dealer_id, now + SESSION_SECONDS * 1000, now),
   ]);
+}
 
+// Creates a login session and returns the response with the session cookie.
+async function startSession(env, dealer, now, extraStatements = []) {
+  const token = randomHex(32);
+  await env.DB.batch([
+    ...extraStatements,
+    env.DB.prepare('INSERT INTO sessions (token_hash, dealer_id, expires_at, created_at) VALUES (?, ?, ?, ?)')
+      .bind(await sha256Hex(token), dealer.dealer_id, now + SESSION_SECONDS * 1000, now),
+  ]);
   return json(
     { success: true, dealer: { dealerId: dealer.dealer_id, name: dealer.name, shopName: dealer.shop_name } },
     200,
@@ -386,11 +399,22 @@ async function adminAction({ request, env }) {
 // ---------- Router ----------
 async function handlePing({ env }) {
   // Shows only true/false, never the secret values. Use it to check your setup.
+  let tables = false;
+  if (env.DB) {
+    try {
+      await env.DB.prepare('SELECT 1 FROM dealers LIMIT 1').first();
+      await env.DB.prepare('SELECT 1 FROM otps LIMIT 1').first();
+      await env.DB.prepare('SELECT 1 FROM sessions LIMIT 1').first();
+      tables = true;
+    } catch (e) { tables = false; }
+  }
   return json({
     ok: true,
     database: !!env.DB,
+    tables,
     otpSecret: !!env.OTP_SECRET,
     adminToken: !!env.ADMIN_TOKEN,
+    otpRequired: env.OTP_REQUIRED !== 'false',
     smsReady: !!(env.SMS_API_URL && env.SMS_API_KEY) || env.DEV_MODE === 'true',
   });
 }
@@ -419,7 +443,11 @@ export async function onRequest({ request, env }) {
   try {
     return await handler({ request, env });
   } catch (e) {
-    console.error('Unhandled error', e && e.message);
+    const msg = String((e && e.message) || e);
+    console.error('Unhandled error:', msg);
+    if (/no such table/i.test(msg)) {
+      return json({ error: 'Database tables are missing. Run schema.sql in the D1 console.' }, 503);
+    }
     return json({ error: 'Server error.' }, 500);
   }
 }
