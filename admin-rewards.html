@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex, nofollow">
+<title>Rewards Admin | ConFixed</title>
+<style>
+:root{--teal:#009999;--black:#111;--bg:#f4f8f8;--red:#c0392b}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:'Segoe UI',Tahoma,sans-serif;background:var(--bg);color:var(--black);line-height:1.5}
+header{background:var(--black);color:#fff;padding:.8rem 1.2rem;display:flex;justify-content:space-between;align-items:center;border-bottom:4px solid var(--teal)}
+header a{color:#9ee;font-weight:700;text-decoration:none}
+.wrap{max-width:900px;margin:0 auto;padding:1rem}
+.box{background:#fff;border-radius:8px;padding:1.2rem;margin-bottom:1.2rem;box-shadow:0 2px 10px rgba(0,0,0,.06);border-top:4px solid var(--teal)}
+h2{font-size:1.1rem;margin-bottom:.7rem}
+input,select,textarea{width:100%;padding:.6rem;border:1px solid #ccd6d6;border-radius:6px;font:inherit;margin:.25rem 0 .7rem}
+button{font:inherit;font-weight:700;border:0;border-radius:6px;padding:.5rem 1rem;cursor:pointer;background:var(--teal);color:#fff}
+button.bad{background:var(--red)}button.dark{background:var(--black)}
+.row{display:flex;justify-content:space-between;gap:.6rem;align-items:center;padding:.5rem 0;border-bottom:1px dashed #e3eaea;font-size:.92rem;flex-wrap:wrap}
+.row small{color:#555;display:block}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:.7rem}
+#msg{margin-bottom:1rem;padding:.7rem 1rem;border-radius:6px;display:none}
+#msg.err{display:block;background:#fdecea;border-left:4px solid var(--red)}#msg.ok{display:block;background:#e6f7f7;border-left:4px solid var(--teal)}
+textarea{font-family:monospace;height:140px}
+</style>
+</head>
+<body>
+<header><strong>ConFixed &middot; Rewards Admin</strong><a href="admin.html">&larr; Dealers</a></header>
+<div class="wrap">
+<div id="msg"></div>
+<div id="need" class="box" style="display:none"><p>Open <a href="admin.html">/admin</a> first and enter your admin token, then come back here.</p></div>
+<div id="main" style="display:none">
+
+<div class="box"><h2>Redemption requests (pending)</h2><div id="redList"></div></div>
+
+<div class="box"><h2>Products &amp; points per unit</h2>
+  <div id="prodList"></div>
+  <div class="grid2"><div><label>SKU</label><input id="pSku" placeholder="PUTTY-20"></div><div><label>Points per coupon</label><input id="pPts" type="number" min="1"></div></div>
+  <label>Product name</label><input id="pName" placeholder="ConFixed PuttyMax 20kg">
+  <button id="pSave">Save product</button>
+</div>
+
+<div class="box"><h2>Generate coupons</h2>
+  <div class="grid2"><div><label>Product</label><select id="gSku"></select></div><div><label>Quantity (max 500)</label><input id="gQty" type="number" min="1" max="500" value="10"></div></div>
+  <label>Batch label (optional)</label><input id="gBatch" placeholder="Dec-2026-lot1">
+  <button id="gBtn">Generate</button>
+  <p style="margin:.7rem 0;color:#a05a00;display:none" id="gWarn"><b>Save these codes now.</b> They cannot be shown again.</p>
+  <textarea id="gOut" readonly style="display:none"></textarea>
+  <button class="dark" id="gCsv" style="display:none;margin-top:.5rem">Download CSV</button>
+</div>
+
+<div class="box"><h2>Milestones</h2>
+  <div id="msList"></div>
+  <div class="grid2"><div><label>Points needed</label><input id="mPts" type="number" min="1"></div><div><label>Title</label><input id="mTitle" placeholder="Gold Dealer Hamper"></div></div>
+  <label>Description</label><input id="mDesc"><button id="mSave">Save milestone</button>
+</div>
+</div>
+</div>
+<script>
+var token = sessionStorage.getItem('cf_admin') || '', lastCodes = [], lastSku = '', lastBatch = '';
+function $(id){return document.getElementById(id)}
+function el(t,c,x){var e=document.createElement(t);if(c)e.className=c;if(x!==undefined)e.textContent=x;return e}
+function say(t,ok){var m=$('msg');m.textContent=t;m.className=ok?'ok':'err';if(ok)setTimeout(function(){m.className='';},3500)}
+async function api(m,p,b){var r=await fetch(p,{method:m,headers:{'Authorization':'Bearer '+token,'Content-Type':'application/json'},body:b?JSON.stringify(b):undefined});var d={};try{d=await r.json()}catch(e){}if(r.status===401){sessionStorage.removeItem('cf_admin');say('Admin token wrong or expired. Log in at /admin.',false)}return{status:r.status,data:d}}
+function row(left,sub,btns){var r=el('div','row');var d=el('div');d.appendChild(el('b','',left));if(sub)d.appendChild(el('small','',sub));r.appendChild(d);var w=el('div');(btns||[]).forEach(function(b){w.appendChild(b)});r.appendChild(w);return r}
+function btn(t,c,fn){var b=el('button',c,t);b.onclick=fn;b.style.marginLeft='.4rem';return b}
+
+async function loadRed(){var r=await api('GET','/api/admin/redemptions?status=pending');var l=$('redList');l.innerHTML='';
+  var a=(r.data.redemptions||[]);if(!a.length)l.appendChild(el('p','','No pending requests.'));
+  a.forEach(function(x){l.appendChild(row(x.type.replace('_',' ')+' \u00B7 '+x.points+' pts = \u20B9'+x.amount_inr,x.shop_name+' ('+x.name+') \u00B7 '+x.phone+' \u00B7 '+x.id+' \u00B7 '+x.note,[
+    btn('Approve','',function(){act(x.id,'approve')}),btn('Reject','bad',function(){act(x.id,'reject')})]))})}
+async function act(id,action){var note=prompt('Note for the dealer (optional):')||'';var r=await api('POST','/api/admin/redemptions',{id:id,action:action,note:note});
+  r.status===200?say(id+' '+r.data.status+'.',true):say(r.data.error||'Failed',false);loadRed()}
+async function loadProd(){var r=await api('GET','/api/admin/products');var l=$('prodList'),s=$('gSku');l.innerHTML='';s.innerHTML='';
+  (r.data.products||[]).forEach(function(p){l.appendChild(row(p.name+' ('+p.sku+')',p.points+' pts \u00B7 '+p.used+' of '+p.total+' coupons used'+(p.active?'':' \u00B7 inactive'),[btn('Edit','dark',function(){$('pSku').value=p.sku;$('pName').value=p.name;$('pPts').value=p.points})]));
+    if(p.active){var o=el('option','',p.name+' ('+p.points+' pts)');o.value=p.sku;s.appendChild(o)}})}
+async function loadMs(){var r=await api('GET','/api/admin/milestones');var l=$('msList');l.innerHTML='';
+  (r.data.milestones||[]).forEach(function(m){l.appendChild(row(m.points+' pts \u00B7 '+m.title,m.description,[btn('Delete','bad',async function(){if(confirm('Delete this milestone?')){await api('POST','/api/admin/milestones',{action:'delete',id:m.id});loadMs()}})]))})}
+
+$('pSave').onclick=async function(){var r=await api('POST','/api/admin/products',{sku:$('pSku').value,name:$('pName').value,points:Number($('pPts').value)});
+  r.status===200?(say('Product saved.',true),loadProd()):say(r.data.error||'Failed',false)};
+$('gBtn').onclick=async function(){var r=await api('POST','/api/admin/coupons/generate',{sku:$('gSku').value,quantity:Number($('gQty').value),batch:$('gBatch').value});
+  if(r.status!==200)return say(r.data.error||'Failed',false);
+  lastCodes=r.data.codes;lastSku=r.data.sku;lastBatch=r.data.batch;$('gOut').value=lastCodes.join('\n');
+  ['gOut','gCsv'].forEach(function(i){$(i).style.display='block'});$('gWarn').style.display='block';say(lastCodes.length+' coupons created ('+r.data.points+' pts each).',true);loadProd()};
+$('gCsv').onclick=function(){var t='code,sku,batch,points\n'+lastCodes.map(function(c){return c+','+lastSku+','+lastBatch})/*points in product*/.join('\n');
+  var a=document.createElement('a');a.href=URL.createObjectURL(new Blob([t],{type:'text/csv'}));a.download='coupons-'+lastSku+'-'+lastBatch+'.csv';a.click()};
+$('mSave').onclick=async function(){var r=await api('POST','/api/admin/milestones',{points:Number($('mPts').value),title:$('mTitle').value,description:$('mDesc').value});
+  r.status===200?(say('Milestone saved.',true),loadMs()):say(r.data.error||'Failed',false)};
+
+if(!token)$('need').style.display='block';else{$('main').style.display='block';loadRed();loadProd();loadMs()}
+</script>
+</body>
+</html>

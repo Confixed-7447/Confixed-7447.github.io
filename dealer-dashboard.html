@@ -46,6 +46,45 @@
     </div>
   </div>
 </div>
+<div class="wrap login-wrap" id="rewards" style="display:none;padding-top:0">
+  <div class="box" style="margin-bottom:1.5rem">
+    <h3>Reward Points</h3>
+    <div class="pts"><span id="rwBal">0</span> <small>points available</small></div>
+    <p style="color:#555">Total earned: <b id="rwLife">0</b> points</p>
+    <div class="meter"><div class="meter-fill" id="meterFill"></div><div id="meterMarks"></div></div>
+    <p id="nextTxt" style="font-weight:700;color:#007777"></p>
+    <div id="msList"></div>
+  </div>
+  <div class="two" style="margin-bottom:1.5rem">
+    <div class="box">
+      <h3>Scan Coupon</h3>
+      <button class="btn" id="scanBtn" type="button">Scan Coupon QR</button>
+      <video class="scan" id="scanVideo" playsinline muted></video>
+      <form id="codeForm">
+        <label for="codeIn">Or type the coupon code</label>
+        <input id="codeIn" placeholder="XXXX-XXXX-XXXX" autocapitalize="characters" autocomplete="off">
+        <button class="btn dark" id="codeBtn" type="submit">Add Points</button>
+      </form>
+      <div class="note" id="scanNote"></div>
+    </div>
+    <form class="box" id="rdForm">
+      <h3>Redeem Points</h3>
+      <label for="rdType">Redeem for</label>
+      <select id="rdType"><option value="cash">Cash redemption</option><option value="bill_adjustment">Bill adjustment</option><option value="gift_card">Gift card</option></select>
+      <label for="rdPts">Points</label><input id="rdPts" type="number" min="1" step="1" required>
+      <small id="rdHint" style="color:#555"></small>
+      <label for="rdNote">Details</label><input id="rdNote" placeholder="UPI ID / bill number / gift card choice" required>
+      <button class="btn" id="rdBtn" type="submit">Submit Request</button>
+      <div class="note" id="rdNote2"></div>
+    </form>
+  </div>
+  <div class="two">
+    <div class="box"><h3>Points Activity</h3><div id="histList"></div></div>
+    <div class="box"><h3>Redemption Requests</h3><div id="redList"><p style="color:#555">No requests yet.</p></div></div>
+  </div>
+</div>
+<div class="modal" id="modal"><div class="card2" id="modalBody"></div></div>
+<div class="toast" id="toast"></div>
 <footer>
   <div class="foot">
     <div><h4>ConFixed</h4><p>Build Stronger, Finish Better</p></div>
@@ -56,5 +95,6 @@
 </footer>
 <script src="script.js"></script>
 <script src="dealer.js"></script>
+<script src="rewards.js"></script>
 </body>
 </html>

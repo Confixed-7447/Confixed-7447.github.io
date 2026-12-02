@@ -81,3 +81,22 @@ nav{gap:1rem}nav a{font-size:.9rem}
 a.btn{text-align:center}
 .box .btn.dark{background:#111}.box .btn.dark:hover{background:#333}
 .dash p{margin:.45rem 0}
+/* Rewards */
+.pts{font-size:2.2rem;font-weight:800;color:#007777;line-height:1.1}.pts small{font-size:.9rem;color:#555;font-weight:600}
+.meter{position:relative;height:16px;background:#e3eaea;border-radius:10px;margin:2.2rem 14px 3rem}
+.meter-fill{height:100%;width:0;background:linear-gradient(90deg,#009999,#25D366);border-radius:10px;transition:width 1.2s ease}
+.mark{position:absolute;top:-9px;transform:translateX(-50%);text-align:center}
+.mark .dot{display:block;width:34px;height:34px;line-height:30px;border-radius:50%;background:#fff;border:3px solid #b8c4c4;font-size:.85rem}
+.mark.on .dot{border-color:#009999;background:#009999;color:#fff}
+.mark .mk{display:block;font-size:.72rem;font-weight:700;margin-top:2px;color:#444}
+.ms{display:flex;gap:.8rem;align-items:center;padding:.7rem 0;border-bottom:1px dashed #e3eaea}
+.ms .ic{font-size:1.6rem}.ms.off{opacity:.65}.ms b{display:block}.ms small{color:#555}
+.ms a{margin-left:auto;color:#007777;font-weight:700;font-size:.85rem;text-decoration:none;white-space:nowrap}
+video.scan{display:none;width:100%;max-height:300px;background:#000;border-radius:8px;margin:.8rem 0;object-fit:cover}
+.row{display:flex;justify-content:space-between;gap:.6rem;padding:.45rem 0;border-bottom:1px dashed #e3eaea;font-size:.92rem}
+.pos{color:#007777;font-weight:700}.neg{color:#c0392b;font-weight:700}
+select{margin:.5rem 0 1rem}
+.modal{position:fixed;inset:0;background:rgba(0,0,0,.6);display:none;align-items:center;justify-content:center;z-index:999;padding:1rem}
+.modal .card2{background:#fff;border-radius:12px;padding:1.8rem;max-width:380px;width:100%;text-align:center;animation:pop .4s}
+.modal .big{font-size:3rem}@keyframes pop{from{transform:scale(.7);opacity:0}to{transform:scale(1);opacity:1}}
+.toast{position:fixed;left:50%;bottom:1.2rem;transform:translateX(-50%);background:#111;color:#fff;padding:.8rem 1.3rem;border-radius:30px;font-weight:700;z-index:998;display:none}
