@@ -39,14 +39,18 @@
       r.appendChild(el('span', 'ic', m.unlocked_at ? '\uD83C\uDFC6' : '\uD83D\uDD12'));
       var t = el('div'); t.appendChild(el('b', '', m.title + ' \u00B7 ' + fmt(m.points) + ' pts')); t.appendChild(el('small', '', m.description || ''));
       r.appendChild(t);
-      if (m.unlocked_at) { var a = el('a', '', 'Claim \u2192'); a.href = claimLink(m); a.target = '_blank'; a.rel = 'noopener'; r.appendChild(a); }
+      if (m.unlocked_at) {
+        var cs = m.claim_status;
+        if (cs && cs !== 'rejected') r.appendChild(el('small', 'pos', cs === 'fulfilled' ? 'Delivered \u2713' : 'Claimed \u00B7 awaiting delivery'));
+        else { var b = el('button', 'btn', 'Claim'); b.type = 'button'; b.style.cssText = 'margin-left:auto;padding:.4rem 1rem;width:auto'; b.onclick = function () { claim(m); }; r.appendChild(b); }
+      }
       list.appendChild(r);
     });
     var h = $('histList'); h.innerHTML = '';
     if (!S.history.length) h.appendChild(el('p', '', 'No activity yet. Scan your first coupon!'));
     S.history.forEach(function (x) {
       var r = el('div', 'row');
-      r.appendChild(el('span', '', (x.type === 'scan' ? x.note : x.type === 'redeem' ? 'Redeemed (' + x.note.replace('_', ' ') + ')' : x.note || x.type) + ' \u00B7 ' + new Date(x.created_at).toLocaleDateString('en-IN')));
+      r.appendChild(el('span', '', (x.type === 'scan' ? x.note : x.type === 'redeem' ? (/^Milestone/.test(x.note) ? x.note : 'Redeemed (' + x.note.replace('_', ' ') + ')') : x.note || x.type) + ' \u00B7 ' + new Date(x.created_at).toLocaleDateString('en-IN')));
       r.appendChild(el('span', x.points > 0 ? 'pos' : 'neg', (x.points > 0 ? '+' : '') + fmt(x.points)));
       h.appendChild(r);
     });
@@ -68,7 +72,7 @@
     m.appendChild(el('h3', '', 'Achievement unlocked!'));
     list.forEach(function (x) {
       m.appendChild(el('p', '', x.title + ' \u00B7 ' + fmt(x.points) + ' points'));
-      var a = el('a', 'btn wa', 'Claim on WhatsApp'); a.href = claimLink(x); a.target = '_blank'; a.rel = 'noopener'; m.appendChild(a);
+      var b = el('button', 'btn', 'Claim now'); b.type = 'button'; b.onclick = function () { $('modal').style.display = 'none'; claim(x); }; m.appendChild(b);
     });
     var c = el('button', 'btn dark', 'Close'); c.onclick = function () { $('modal').style.display = 'none'; }; m.appendChild(c);
     $('modal').style.display = 'flex';
@@ -80,6 +84,19 @@
     if (r.status !== 200) { root.style.display = 'block'; note('scanNote', r.data.error || 'Could not load rewards.', 'err'); return; }
     S = r.data; root.style.display = 'block'; render();
     celebrate(S.milestones.filter(function (m) { return S.newlyUnlocked.indexOf(m.id) >= 0; }));
+  }
+
+  // ---------- Milestone claim ----------
+  async function claim(m) {
+    var cost = S.rules.milestoneClaimDeducts ? ' ' + fmt(m.points) + ' points will be deducted from your balance.' : '';
+    if (!confirm('Claim "' + m.title + '"?' + cost)) return;
+    try {
+      var r = await api('POST', '/api/rewards/claim', { milestoneId: m.id });
+      if (r.status === 200) { note('msNote', '"' + r.data.title + '" claimed! New balance: ' + fmt(r.data.balance) + ' points. ConFixed will contact you for delivery.', 'ok'); toast('Reward claimed \uD83C\uDF81'); await load(); }
+      else if (r.status === 401) location.replace('dealer-login.html');
+      else if (r.status === 404 && !r.data.error) note('msNote', 'The server does not have the claim feature yet. Upload the latest functions/api/[[path]].js and redeploy.', 'err');
+      else note('msNote', r.data.error || 'Could not claim.', 'err');
+    } catch (e) { note('msNote', 'Network error. Please try again.', 'err'); }
   }
 
   // ---------- Scanning ----------
