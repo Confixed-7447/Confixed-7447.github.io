@@ -420,6 +420,293 @@ async function adminAction({ request, env }) {
 }
 
 
+// ================= Rewards: coupons, points, milestones, redemptions =================
+// Tables are created automatically on first use (no manual SQL needed).
+const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; // no 0/O/1/I/L
+const REDEEM_MIN = { cash: 500, bill_adjustment: 200, gift_card: 500 }; // minimum points per request (change freely)
+const pointValue = (env) => (Number(env.POINT_VALUE_INR) > 0 ? Number(env.POINT_VALUE_INR) : 1); // Rs per point
+let rewardsReady = false;
+
+async function ensureRewards(env) {
+  if (rewardsReady) return;
+  const T = [
+    `CREATE TABLE IF NOT EXISTS products (id INTEGER PRIMARY KEY AUTOINCREMENT, sku TEXT NOT NULL UNIQUE, name TEXT NOT NULL, points INTEGER NOT NULL CHECK (points > 0), active INTEGER NOT NULL DEFAULT 1)`,
+    `CREATE TABLE IF NOT EXISTS coupons (id INTEGER PRIMARY KEY AUTOINCREMENT, code_hash TEXT NOT NULL UNIQUE, code_hint TEXT NOT NULL, product_id INTEGER NOT NULL, points INTEGER NOT NULL, batch TEXT, status TEXT NOT NULL DEFAULT 'unused' CHECK (status IN ('unused','used','void')), used_by TEXT, used_at INTEGER, claim_id TEXT, created_at INTEGER NOT NULL)`,
+    `CREATE INDEX IF NOT EXISTS idx_coupons_claim ON coupons(claim_id)`,
+    `CREATE TABLE IF NOT EXISTS points_ledger (id INTEGER PRIMARY KEY AUTOINCREMENT, dealer_id TEXT NOT NULL, points INTEGER NOT NULL, type TEXT NOT NULL CHECK (type IN ('scan','redeem','refund','adjust')), ref TEXT, note TEXT, created_at INTEGER NOT NULL)`,
+    `CREATE INDEX IF NOT EXISTS idx_ledger_dealer ON points_ledger(dealer_id, created_at)`,
+    `CREATE TABLE IF NOT EXISTS redemptions (id TEXT PRIMARY KEY, dealer_id TEXT NOT NULL, type TEXT NOT NULL CHECK (type IN ('cash','bill_adjustment','gift_card')), points INTEGER NOT NULL, amount_inr REAL NOT NULL, note TEXT, status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','rejected')), admin_note TEXT, created_at INTEGER NOT NULL, processed_at INTEGER)`,
+    `CREATE TABLE IF NOT EXISTS milestones (id INTEGER PRIMARY KEY AUTOINCREMENT, points INTEGER NOT NULL UNIQUE, title TEXT NOT NULL, description TEXT)`,
+    `CREATE TABLE IF NOT EXISTS achievements (dealer_id TEXT NOT NULL, milestone_id INTEGER NOT NULL, unlocked_at INTEGER NOT NULL, PRIMARY KEY (dealer_id, milestone_id))`,
+    `CREATE TABLE IF NOT EXISTS scan_limits (dealer_id TEXT PRIMARY KEY, fails INTEGER NOT NULL, window_start INTEGER NOT NULL, locked_until INTEGER NOT NULL DEFAULT 0)`,
+    `CREATE TABLE IF NOT EXISTS app_meta (k TEXT PRIMARY KEY, v TEXT)`,
+  ];
+  await env.DB.batch(T.map((q) => env.DB.prepare(q)));
+  const seed = await env.DB.prepare("INSERT OR IGNORE INTO app_meta (k, v) VALUES ('milestones_seeded', '1')").run();
+  if (seed.meta.changes) {
+    await env.DB.batch([
+      env.DB.prepare("INSERT OR IGNORE INTO milestones (points, title, description) VALUES (1000, 'ConFixed T-Shirt', 'Free ConFixed branded T-shirt')"),
+      env.DB.prepare("INSERT OR IGNORE INTO milestones (points, title, description) VALUES (5000, 'Dealer Tour', 'Sponsored ConFixed dealer tour')"),
+    ]);
+  }
+  rewardsReady = true;
+}
+
+async function authDealer(request, env) {
+  const token = getCookie(request, 'cf_dealer');
+  if (!token) return null;
+  return env.DB.prepare(
+    `SELECT d.dealer_id, d.name, d.shop_name FROM sessions s JOIN dealers d ON d.dealer_id = s.dealer_id
+     WHERE s.token_hash = ? AND s.expires_at > ? AND d.status = 'active'`)
+    .bind(await sha256Hex(token), Date.now()).first();
+}
+
+function normalizeCode(v) {
+  const c = String(v ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  return c.length === 12 && [...c].every((ch) => CODE_CHARS.includes(ch)) ? c : null;
+}
+const couponHash = (env, code) => hmacHex(env.COUPON_SECRET || env.OTP_SECRET, 'coupon:' + code);
+
+function newCouponCode() {
+  let s = '';
+  for (let i = 0; i < 12; i++) s += CODE_CHARS[randomInt(CODE_CHARS.length)];
+  return `${s.slice(0, 4)}-${s.slice(4, 8)}-${s.slice(8)}`;
+}
+
+// balance = spendable points; lifetime = total ever earned by scanning (drives milestones)
+async function totals(env, dealerId) {
+  const r = await env.DB.prepare(
+    `SELECT COALESCE(SUM(points),0) AS balance,
+            COALESCE(SUM(CASE WHEN type='scan' THEN points ELSE 0 END),0) AS lifetime
+     FROM points_ledger WHERE dealer_id = ?`).bind(dealerId).first();
+  return { balance: r.balance, lifetime: r.lifetime };
+}
+
+// Unlocks every milestone the dealer has reached and returns the newly unlocked ones.
+async function syncAchievements(env, dealerId, lifetime) {
+  const { results } = await env.DB.prepare(
+    `SELECT m.id, m.points, m.title, m.description FROM milestones m
+     WHERE m.points <= ? AND NOT EXISTS (SELECT 1 FROM achievements a WHERE a.dealer_id = ? AND a.milestone_id = m.id)
+     ORDER BY m.points`).bind(lifetime, dealerId).all();
+  if (results.length) {
+    await env.DB.batch(results.map((m) =>
+      env.DB.prepare('INSERT OR IGNORE INTO achievements (dealer_id, milestone_id, unlocked_at) VALUES (?, ?, ?)')
+        .bind(dealerId, m.id, Date.now())));
+  }
+  return results;
+}
+
+// POST /api/rewards/scan  { code }
+async function handleScan({ request, env }) {
+  const dealer = await authDealer(request, env);
+  if (!dealer) return json({ error: 'Please log in.' }, 401);
+  if (!(env.COUPON_SECRET || env.OTP_SECRET)) return json({ error: 'Server is not configured.' }, 500);
+  const body = await readJson(request);
+  const now = Date.now();
+
+  const lim = await env.DB.prepare('SELECT locked_until FROM scan_limits WHERE dealer_id = ?').bind(dealer.dealer_id).first();
+  if (lim && lim.locked_until > now) return json({ error: 'Too many invalid attempts. Please try again later.' }, 429);
+
+  const invalid = async () => { // 8 wrong codes within 10 minutes locks scanning for 30 minutes
+    await env.DB.prepare(
+      `INSERT INTO scan_limits (dealer_id, fails, window_start, locked_until) VALUES (?1, 1, ?2, 0)
+       ON CONFLICT(dealer_id) DO UPDATE SET
+         fails = CASE WHEN ?2 - window_start > 600000 THEN 1 ELSE fails + 1 END,
+         window_start = CASE WHEN ?2 - window_start > 600000 THEN ?2 ELSE window_start END,
+         locked_until = CASE WHEN (CASE WHEN ?2 - window_start > 600000 THEN 1 ELSE fails + 1 END) >= 8 THEN ?3 ELSE locked_until END`)
+      .bind(dealer.dealer_id, now, now + 30 * 60000).run();
+    return json({ error: 'Invalid coupon code.' }, 400);
+  };
+
+  const code = normalizeCode(body && body.code);
+  if (!code) return invalid();
+  const hash = await couponHash(env, code);
+  const c = await env.DB.prepare(
+    'SELECT c.status, c.points, p.name FROM coupons c JOIN products p ON p.id = c.product_id WHERE c.code_hash = ?')
+    .bind(hash).first();
+  if (!c) return invalid();
+  if (c.status === 'used') return json({ error: 'This coupon has already been used.' }, 409);
+  if (c.status !== 'unused') return json({ error: 'This coupon is not valid.' }, 400);
+
+  // Claim + credit in ONE atomic batch: the ledger row is only written if this request won the claim.
+  const claim = randomHex(12);
+  const r = await env.DB.batch([
+    env.DB.prepare(`UPDATE coupons SET status='used', used_by=?, used_at=?, claim_id=? WHERE code_hash=? AND status='unused'`)
+      .bind(dealer.dealer_id, now, claim, hash),
+    env.DB.prepare(`INSERT INTO points_ledger (dealer_id, points, type, ref, note, created_at)
+                    SELECT ?, c.points, 'scan', ?, ?, ? FROM coupons c WHERE c.claim_id = ?`)
+      .bind(dealer.dealer_id, claim, c.name, now, claim),
+  ]);
+  if (!r[0].meta.changes) return json({ error: 'This coupon has already been used.' }, 409);
+
+  const t = await totals(env, dealer.dealer_id);
+  const unlocked = await syncAchievements(env, dealer.dealer_id, t.lifetime);
+  return json({ success: true, product: c.name, points: c.points, ...t, unlocked });
+}
+
+// GET /api/rewards/summary
+async function handleSummary({ request, env }) {
+  const dealer = await authDealer(request, env);
+  if (!dealer) return json({ error: 'Please log in.' }, 401);
+  const id = dealer.dealer_id;
+  const t = await totals(env, id);
+  const fresh = await syncAchievements(env, id, t.lifetime);
+  const [ms, hist, reds] = await Promise.all([
+    env.DB.prepare(`SELECT m.id, m.points, m.title, m.description, a.unlocked_at FROM milestones m
+                    LEFT JOIN achievements a ON a.milestone_id = m.id AND a.dealer_id = ? ORDER BY m.points`).bind(id).all(),
+    env.DB.prepare('SELECT points, type, note, created_at FROM points_ledger WHERE dealer_id = ? ORDER BY id DESC LIMIT 15').bind(id).all(),
+    env.DB.prepare('SELECT id, type, points, amount_inr, status, admin_note, created_at FROM redemptions WHERE dealer_id = ? ORDER BY created_at DESC LIMIT 10').bind(id).all(),
+  ]);
+  return json({
+    dealer: { dealerId: id, name: dealer.name, shopName: dealer.shop_name }, ...t,
+    milestones: ms.results, newlyUnlocked: fresh.map((m) => m.id),
+    history: hist.results, redemptions: reds.results,
+    rules: { minPoints: REDEEM_MIN, pointValueInr: pointValue(env) },
+  });
+}
+
+// POST /api/rewards/redeem  { type: cash|bill_adjustment|gift_card, points, note }
+async function handleRedeem({ request, env }) {
+  const dealer = await authDealer(request, env);
+  if (!dealer) return json({ error: 'Please log in.' }, 401);
+  const body = (await readJson(request)) || {};
+  const type = String(body.type);
+  const points = Number(body.points);
+  const note = clean(body.note, 200);
+  if (!REDEEM_MIN[type]) return json({ error: 'Choose a redemption type.' }, 400);
+  if (!Number.isInteger(points) || points < REDEEM_MIN[type] || points > 1000000) {
+    return json({ error: `Minimum for this option is ${REDEEM_MIN[type]} points.` }, 400);
+  }
+  if (note.length < 3) return json({ error: 'Add details (UPI ID / bill number / gift card preference).' }, 400);
+
+  const id = 'RD-' + randomHex(4).toUpperCase();
+  const now = Date.now();
+  const amount = Math.round(points * pointValue(env) * 100) / 100;
+  // Deduct + create request atomically; the deduction only happens if the balance is enough.
+  const r = await env.DB.batch([
+    env.DB.prepare(`INSERT INTO points_ledger (dealer_id, points, type, ref, note, created_at)
+                    SELECT ?, ?, 'redeem', ?, ?, ? WHERE (SELECT COALESCE(SUM(points),0) FROM points_ledger WHERE dealer_id = ?) >= ?`)
+      .bind(dealer.dealer_id, -points, id, type, now, dealer.dealer_id, points),
+    env.DB.prepare(`INSERT INTO redemptions (id, dealer_id, type, points, amount_inr, note, status, created_at)
+                    SELECT ?, ?, ?, ?, ?, ?, 'pending', ? WHERE EXISTS (SELECT 1 FROM points_ledger WHERE ref = ? AND type = 'redeem')`)
+      .bind(id, dealer.dealer_id, type, points, amount, note, now, id),
+  ]);
+  if (!r[1].meta.changes) return json({ error: 'Not enough points.' }, 400);
+  return json({ success: true, id, amountInr: amount, ...(await totals(env, dealer.dealer_id)) }, 201);
+}
+
+// ---------- Admin (Bearer ADMIN_TOKEN) ----------
+// GET /api/admin/products  -> products with coupon counts
+async function adminProductsList({ request, env }) {
+  if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
+  const { results } = await env.DB.prepare(
+    `SELECT p.id, p.sku, p.name, p.points, p.active,
+            (SELECT COUNT(*) FROM coupons c WHERE c.product_id = p.id) AS total,
+            (SELECT COUNT(*) FROM coupons c WHERE c.product_id = p.id AND c.status = 'used') AS used
+     FROM products p ORDER BY p.name`).all();
+  return json({ products: results });
+}
+// POST /api/admin/products { sku, name, points, active }  (creates or updates; old coupons keep their points)
+async function adminProductSave({ request, env }) {
+  if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
+  const b = (await readJson(request)) || {};
+  const sku = clean(b.sku, 30).toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+  const name = clean(b.name, 100);
+  const points = Number(b.points);
+  if (!sku || !name || !Number.isInteger(points) || points < 1 || points > 100000) {
+    return json({ error: 'sku, name and whole-number points (1-100000) are required.' }, 400);
+  }
+  await env.DB.prepare(
+    `INSERT INTO products (sku, name, points, active) VALUES (?, ?, ?, ?)
+     ON CONFLICT(sku) DO UPDATE SET name = excluded.name, points = excluded.points, active = excluded.active`)
+    .bind(sku, name, points, b.active === false ? 0 : 1).run();
+  return json({ success: true, sku });
+}
+// POST /api/admin/coupons/generate { sku, quantity (1-500), batch } -> codes are shown ONCE
+async function adminGenerate({ request, env }) {
+  if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
+  if (!(env.COUPON_SECRET || env.OTP_SECRET)) return json({ error: 'Server is not configured.' }, 500);
+  const b = (await readJson(request)) || {};
+  const qty = Number(b.quantity);
+  if (!Number.isInteger(qty) || qty < 1 || qty > 500) return json({ error: 'Quantity must be 1 to 500.' }, 400);
+  const p = await env.DB.prepare('SELECT id, sku, name, points FROM products WHERE sku = ? AND active = 1')
+    .bind(clean(b.sku, 30).toUpperCase()).first();
+  if (!p) return json({ error: 'Active product not found.' }, 404);
+  const batch = clean(b.batch, 40).replace(/[^\w -]/g, '') || new Date().toISOString().slice(0, 10);
+  const now = Date.now();
+  const codes = [], stmts = [];
+  for (let i = 0; i < qty; i++) {
+    const code = newCouponCode();
+    codes.push(code);
+    stmts.push(env.DB.prepare(
+      'INSERT INTO coupons (code_hash, code_hint, product_id, points, batch, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .bind(await couponHash(env, code.replace(/-/g, '')), code.slice(-4), p.id, p.points, batch, now));
+  }
+  for (let i = 0; i < stmts.length; i += 50) await env.DB.batch(stmts.slice(i, i + 50));
+  return json({ success: true, product: p.name, sku: p.sku, points: p.points, batch, codes });
+}
+// GET /api/admin/redemptions?status=pending|approved|rejected|all
+async function adminRedemptionsList({ request, env }) {
+  if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
+  const status = new URL(request.url).searchParams.get('status') || 'pending';
+  const sql = `SELECT r.id, r.type, r.points, r.amount_inr, r.note, r.status, r.admin_note, r.created_at,
+                      d.dealer_id, d.name, d.shop_name, d.phone
+               FROM redemptions r JOIN dealers d ON d.dealer_id = r.dealer_id`;
+  const q = status === 'all'
+    ? env.DB.prepare(sql + ' ORDER BY r.created_at DESC LIMIT 200')
+    : env.DB.prepare(sql + ' WHERE r.status = ? ORDER BY r.created_at DESC LIMIT 200').bind(status);
+  return json({ redemptions: (await q.all()).results });
+}
+// POST /api/admin/redemptions { id, action: approve|reject, note }  (reject refunds the points)
+async function adminRedemptionAct({ request, env }) {
+  if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
+  const b = (await readJson(request)) || {};
+  const id = clean(b.id, 20), note = clean(b.note, 200), now = Date.now();
+  if (b.action === 'approve') {
+    const r = await env.DB.prepare(`UPDATE redemptions SET status='approved', admin_note=?, processed_at=? WHERE id=? AND status='pending'`)
+      .bind(note, now, id).run();
+    return r.meta.changes ? json({ success: true, id, status: 'approved' }) : json({ error: 'Not found or already processed.' }, 409);
+  }
+  if (b.action === 'reject') {
+    const r = await env.DB.batch([
+      env.DB.prepare(`UPDATE redemptions SET status='rejected', admin_note=?, processed_at=? WHERE id=? AND status='pending'`).bind(note, now, id),
+      env.DB.prepare(`INSERT INTO points_ledger (dealer_id, points, type, ref, note, created_at)
+                      SELECT r.dealer_id, r.points, 'refund', r.id, 'Redemption rejected', ? FROM redemptions r
+                      WHERE r.id = ? AND r.status = 'rejected'
+                        AND NOT EXISTS (SELECT 1 FROM points_ledger l WHERE l.ref = r.id AND l.type = 'refund')`).bind(now, id),
+    ]);
+    return r[0].meta.changes ? json({ success: true, id, status: 'rejected' }) : json({ error: 'Not found or already processed.' }, 409);
+  }
+  return json({ error: 'action must be approve or reject.' }, 400);
+}
+// GET /api/admin/milestones ; POST { points, title, description } or { action:'delete', id }
+async function adminMilestonesList({ request, env }) {
+  if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
+  return json({ milestones: (await env.DB.prepare('SELECT id, points, title, description FROM milestones ORDER BY points').all()).results });
+}
+async function adminMilestoneSave({ request, env }) {
+  if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
+  const b = (await readJson(request)) || {};
+  if (b.action === 'delete') {
+    const id = Number(b.id);
+    await env.DB.batch([
+      env.DB.prepare('DELETE FROM achievements WHERE milestone_id = ?').bind(id),
+      env.DB.prepare('DELETE FROM milestones WHERE id = ?').bind(id),
+    ]);
+    return json({ success: true });
+  }
+  const points = Number(b.points), title = clean(b.title, 80);
+  if (!Number.isInteger(points) || points < 1 || !title) return json({ error: 'points (whole number) and title are required.' }, 400);
+  await env.DB.prepare(
+    `INSERT INTO milestones (points, title, description) VALUES (?, ?, ?)
+     ON CONFLICT(points) DO UPDATE SET title = excluded.title, description = excluded.description`)
+    .bind(points, title, clean(b.description, 200)).run();
+  return json({ success: true });
+}
+
+const REWARD_HANDLERS = new Set([handleScan, handleSummary, handleRedeem, adminProductsList, adminProductSave,
+  adminGenerate, adminRedemptionsList, adminRedemptionAct, adminMilestonesList, adminMilestoneSave]);
+
 // ---------- Router ----------
 async function handlePing({ env }) {
   // Shows only true/false, never the secret values. Use it to check your setup.
@@ -453,6 +740,16 @@ const ROUTES = {
   'POST /api/logout': handleLogout,
   'GET /api/admin/dealers': adminList,
   'POST /api/admin/dealers': adminAction,
+  'GET /api/rewards/summary': handleSummary,
+  'POST /api/rewards/scan': handleScan,
+  'POST /api/rewards/redeem': handleRedeem,
+  'GET /api/admin/products': adminProductsList,
+  'POST /api/admin/products': adminProductSave,
+  'POST /api/admin/coupons/generate': adminGenerate,
+  'GET /api/admin/redemptions': adminRedemptionsList,
+  'POST /api/admin/redemptions': adminRedemptionAct,
+  'GET /api/admin/milestones': adminMilestonesList,
+  'POST /api/admin/milestones': adminMilestoneSave,
 };
 
 export async function onRequest({ request, env }) {
@@ -466,6 +763,7 @@ export async function onRequest({ request, env }) {
     return json({ error: 'Database is not configured (missing D1 binding named DB).' }, 503);
   }
   try {
+    if (REWARD_HANDLERS.has(handler)) await ensureRewards(env);
     return await handler({ request, env });
   } catch (e) {
     const msg = String((e && e.message) || e);
