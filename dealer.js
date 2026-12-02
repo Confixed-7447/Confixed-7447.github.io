@@ -51,7 +51,7 @@
         if (r.data.devOtp) note($('otpNote'), 'Test mode OTP: ' + r.data.devOtp, 'ok');
         return;
       }
-      note(n, r.data.error || 'Login failed.', r.data.status === 'pending' ? 'ok' : 'err');
+      note(n, (r.data.error || 'Login failed.') + (r.data.detail ? ' [' + r.data.detail + ']' : ''), r.data.status === 'pending' ? 'ok' : 'err');
     } catch (err) { note(n, 'Network error. Please try again.', 'err'); }
     btn.disabled = false;
   };
