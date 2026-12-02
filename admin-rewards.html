@@ -10,7 +10,7 @@
 *{box-sizing:border-box;margin:0;padding:0}
 body{font-family:'Segoe UI',Tahoma,sans-serif;background:var(--bg);color:var(--black);line-height:1.5}
 header{background:var(--black);color:#fff;padding:.8rem 1.2rem;display:flex;justify-content:space-between;align-items:center;border-bottom:4px solid var(--teal)}
-header a{color:#9ee;font-weight:700;text-decoration:none}
+header nav a{color:#9ee;font-weight:700;text-decoration:none;margin-left:.9rem;font-size:.9rem}
 .wrap{max-width:900px;margin:0 auto;padding:1rem}
 .box{background:#fff;border-radius:8px;padding:1.2rem;margin-bottom:1.2rem;box-shadow:0 2px 10px rgba(0,0,0,.06);border-top:4px solid var(--teal)}
 h2{font-size:1.1rem;margin-bottom:.7rem}
@@ -26,20 +26,15 @@ textarea{font-family:monospace;height:140px}
 </style>
 </head>
 <body>
-<header><strong>ConFixed &middot; Rewards Admin</strong><a href="admin.html">&larr; Dealers</a></header>
+<header><strong>ConFixed &middot; Rewards</strong><nav><a href="admin.html">Dealers</a><a href="admin-rewards.html">Rewards</a><a href="admin-products.html">Products</a><a href="admin-reports.html">Reports</a></nav></header>
 <div class="wrap">
 <div id="msg"></div>
 <div id="need" class="box" style="display:none"><p>Open <a href="admin.html">/admin</a> first and enter your admin token, then come back here.</p></div>
 <div id="main" style="display:none">
 
-<div class="box"><h2>Redemption requests (pending)</h2><div id="redList"></div></div>
+<div class="box"><h2>Milestone claims (pending delivery)</h2><div id="clmList"></div></div>
 
-<div class="box"><h2>Products &amp; points per unit</h2>
-  <div id="prodList"></div>
-  <div class="grid2"><div><label>SKU</label><input id="pSku" placeholder="PUTTY-20"></div><div><label>Points per coupon</label><input id="pPts" type="number" min="1"></div></div>
-  <label>Product name</label><input id="pName" placeholder="ConFixed PuttyMax 20kg">
-  <button id="pSave">Save product</button>
-</div>
+<div class="box"><h2>Redemption requests (pending)</h2><div id="redList"></div></div>
 
 <div class="box"><h2>Generate coupons</h2>
   <div class="grid2"><div><label>Product</label><select id="gSku"></select></div><div><label>Quantity (max 500)</label><input id="gQty" type="number" min="1" max="500" value="10"></div></div>
@@ -70,16 +65,20 @@ async function loadRed(){var r=await api('GET','/api/admin/redemptions?status=pe
   var a=(r.data.redemptions||[]);if(!a.length)l.appendChild(el('p','','No pending requests.'));
   a.forEach(function(x){l.appendChild(row(x.type.replace('_',' ')+' \u00B7 '+x.points+' pts = \u20B9'+x.amount_inr,x.shop_name+' ('+x.name+') \u00B7 '+x.phone+' \u00B7 '+x.id+' \u00B7 '+x.note,[
     btn('Approve','',function(){act(x.id,'approve')}),btn('Reject','bad',function(){act(x.id,'reject')})]))})}
+async function loadClaims(){var r=await api('GET','/api/admin/claims?status=pending');var l=$('clmList');l.innerHTML='';var a=(r.data.claims||[]);
+  if(!a.length)l.appendChild(el('p','','No pending claims.'));
+  a.forEach(function(x){l.appendChild(row(x.title+' \u00B7 '+x.points+' pts',x.shop_name+' ('+x.name+') \u00B7 '+x.phone+' \u00B7 '+x.dealer_id,[
+    btn('Delivered','',function(){claimAct(x,'fulfil')}),btn('Reject','bad',function(){claimAct(x,'reject')})]))})}
+async function claimAct(x,action){var note=prompt('Note for the dealer (optional):')||'';var r=await api('POST','/api/admin/claims',{dealerId:x.dealer_id,milestoneId:x.milestone_id,action:action,note:note});
+  r.status===200?say('Claim '+r.data.status+'.',true):say(r.data.error||'Failed',false);loadClaims()}
 async function act(id,action){var note=prompt('Note for the dealer (optional):')||'';var r=await api('POST','/api/admin/redemptions',{id:id,action:action,note:note});
   r.status===200?say(id+' '+r.data.status+'.',true):say(r.data.error||'Failed',false);loadRed()}
-async function loadProd(){var r=await api('GET','/api/admin/products');var l=$('prodList'),s=$('gSku');l.innerHTML='';s.innerHTML='';
-  (r.data.products||[]).forEach(function(p){l.appendChild(row(p.name+' ('+p.sku+')',p.points+' pts \u00B7 '+p.used+' of '+p.total+' coupons used'+(p.active?'':' \u00B7 inactive'),[btn('Edit','dark',function(){$('pSku').value=p.sku;$('pName').value=p.name;$('pPts').value=p.points})]));
-    if(p.active){var o=el('option','',p.name+' ('+p.points+' pts)');o.value=p.sku;s.appendChild(o)}})}
+async function loadProd(){var r=await api('GET','/api/admin/products');var s=$('gSku');s.innerHTML='';
+  (r.data.products||[]).forEach(function(p){if(p.active){var o=el('option','',p.name+' ('+p.points+' pts)');o.value=p.sku;s.appendChild(o)}});
+  if(!s.options.length){var o=el('option','','No coupon-enabled products yet');o.value='';s.appendChild(o)}}
 async function loadMs(){var r=await api('GET','/api/admin/milestones');var l=$('msList');l.innerHTML='';
   (r.data.milestones||[]).forEach(function(m){l.appendChild(row(m.points+' pts \u00B7 '+m.title,m.description,[btn('Delete','bad',async function(){if(confirm('Delete this milestone?')){await api('POST','/api/admin/milestones',{action:'delete',id:m.id});loadMs()}})]))})}
 
-$('pSave').onclick=async function(){var r=await api('POST','/api/admin/products',{sku:$('pSku').value,name:$('pName').value,points:Number($('pPts').value)});
-  r.status===200?(say('Product saved.',true),loadProd()):say(r.data.error||'Failed',false)};
 $('gBtn').onclick=async function(){var r=await api('POST','/api/admin/coupons/generate',{sku:$('gSku').value,quantity:Number($('gQty').value),batch:$('gBatch').value});
   if(r.status!==200)return say(r.data.error||'Failed',false);
   lastCodes=r.data.codes;lastSku=r.data.sku;lastBatch=r.data.batch;$('gOut').value=lastCodes.join('\n');
@@ -89,7 +88,7 @@ $('gCsv').onclick=function(){var t='code,sku,batch,points\n'+lastCodes.map(funct
 $('mSave').onclick=async function(){var r=await api('POST','/api/admin/milestones',{points:Number($('mPts').value),title:$('mTitle').value,description:$('mDesc').value});
   r.status===200?(say('Milestone saved.',true),loadMs()):say(r.data.error||'Failed',false)};
 
-if(!token)$('need').style.display='block';else{$('main').style.display='block';loadRed();loadProd();loadMs()}
+if(!token)$('need').style.display='block';else{$('main').style.display='block';loadClaims();loadRed();loadProd();loadMs()}
 </script>
 </body>
 </html>
