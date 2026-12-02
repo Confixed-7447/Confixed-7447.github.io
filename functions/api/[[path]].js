@@ -442,8 +442,15 @@ async function ensureRewards(env) {
     `CREATE TABLE IF NOT EXISTS milestone_claims (dealer_id TEXT NOT NULL, milestone_id INTEGER NOT NULL, points INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','fulfilled','rejected')), admin_note TEXT, created_at INTEGER NOT NULL, processed_at INTEGER, PRIMARY KEY (dealer_id, milestone_id))`,
     `CREATE TABLE IF NOT EXISTS scan_limits (dealer_id TEXT PRIMARY KEY, fails INTEGER NOT NULL, window_start INTEGER NOT NULL, locked_until INTEGER NOT NULL DEFAULT 0)`,
     `CREATE TABLE IF NOT EXISTS app_meta (k TEXT PRIMARY KEY, v TEXT)`,
+    `CREATE TABLE IF NOT EXISTS product_images (id TEXT PRIMARY KEY, mime TEXT NOT NULL, data TEXT NOT NULL, created_at INTEGER NOT NULL)`,
   ];
   await env.DB.batch(T.map((q) => env.DB.prepare(q)));
+  // Website-content columns on products (added to existing databases automatically)
+  const have = (await env.DB.prepare('PRAGMA table_info(products)').all()).results.map((r) => r.name);
+  const want = { published: 'INTEGER NOT NULL DEFAULT 0', category: 'TEXT', description: 'TEXT', price: 'TEXT', image_id: 'TEXT', sort_order: 'INTEGER NOT NULL DEFAULT 0' };
+  for (const [col, def] of Object.entries(want)) {
+    if (!have.includes(col)) await env.DB.prepare(`ALTER TABLE products ADD COLUMN ${col} ${def}`).run();
+  }
   const seed = await env.DB.prepare("INSERT OR IGNORE INTO app_meta (k, v) VALUES ('milestones_seeded', '1')").run();
   if (seed.meta.changes) {
     await env.DB.batch([
@@ -599,32 +606,158 @@ async function handleRedeem({ request, env }) {
 }
 
 // ---------- Admin (Bearer ADMIN_TOKEN) ----------
-// GET /api/admin/products  -> products with coupon counts
+// ---------- Product CMS (admin) ----------
+const slugSku = (v) => String(v).toUpperCase().replace(/^CONFIXED\s+/, '').replace(/[^A-Z0-9_]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 30);
+
+// GET /api/admin/products -> every product with its website fields and coupon counts
 async function adminProductsList({ request, env }) {
   if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
   const { results } = await env.DB.prepare(
-    `SELECT p.id, p.sku, p.name, p.points, p.active,
+    `SELECT p.id, p.sku, p.name, p.points, p.active, p.published, p.category, p.description, p.price, p.image_id, p.sort_order,
             (SELECT COUNT(*) FROM coupons c WHERE c.product_id = p.id) AS total,
             (SELECT COUNT(*) FROM coupons c WHERE c.product_id = p.id AND c.status = 'used') AS used
-     FROM products p ORDER BY p.name`).all();
+     FROM products p ORDER BY p.sort_order, p.name`).all();
   return json({ products: results });
 }
-// POST /api/admin/products { sku, name, points, active }  (creates or updates; old coupons keep their points)
+// POST /api/admin/products { sku?, name, category, description, price, imageId, removeImage, published, active, points, sortOrder }
+// or { action:'delete', sku }.  Old coupons keep the points they were created with.
 async function adminProductSave({ request, env }) {
   if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
   const b = (await readJson(request)) || {};
-  const sku = clean(b.sku, 30).toUpperCase().replace(/[^A-Z0-9_-]/g, '');
-  const name = clean(b.name, 100);
-  const points = Number(b.points);
-  if (!sku || !name || !Number.isInteger(points) || points < 1 || points > 100000) {
-    return json({ error: 'sku, name and whole-number points (1-100000) are required.' }, 400);
+  if (b.action === 'delete') {
+    const p = await env.DB.prepare('SELECT id, (SELECT COUNT(*) FROM coupons WHERE product_id = products.id) AS n FROM products WHERE sku = ?')
+      .bind(clean(b.sku, 30).toUpperCase()).first();
+    if (!p) return json({ error: 'Product not found.' }, 404);
+    if (p.n > 0) return json({ error: 'This product already has coupons, so it cannot be deleted. Hide it from the website instead.' }, 409);
+    await env.DB.prepare('DELETE FROM products WHERE id = ?').bind(p.id).run();
+    return json({ success: true });
   }
+  const name = clean(b.name, 100);
+  const sku = slugSku(clean(b.sku, 30) || name);
+  const active = b.active ? 1 : 0; // 1 = coupons / reward points enabled
+  let points = Number(b.points);
+  if (!active && !(Number.isInteger(points) && points >= 1)) points = 1;
+  if (name.length < 2 || !sku) return json({ error: 'Product name is required.' }, 400);
+  if (!Number.isInteger(points) || points < 1 || points > 100000) return json({ error: 'Reward points must be a whole number from 1 to 100000.' }, 400);
+  const order = Number.isInteger(Number(b.sortOrder)) ? Number(b.sortOrder) : 0;
+  const imageId = /^[a-f0-9]{24}$/.test(String(b.imageId || '')) ? b.imageId : null;
   await env.DB.prepare(
-    `INSERT INTO products (sku, name, points, active) VALUES (?, ?, ?, ?)
-     ON CONFLICT(sku) DO UPDATE SET name = excluded.name, points = excluded.points, active = excluded.active`)
-    .bind(sku, name, points, b.active === false ? 0 : 1).run();
+    `INSERT INTO products (sku, name, points, active, published, category, description, price, image_id, sort_order)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+     ON CONFLICT(sku) DO UPDATE SET name = excluded.name, points = excluded.points, active = excluded.active,
+       published = excluded.published, category = excluded.category, description = excluded.description,
+       price = excluded.price, sort_order = excluded.sort_order,
+       image_id = CASE WHEN ?11 = 1 THEN NULL ELSE COALESCE(excluded.image_id, products.image_id) END`)
+    .bind(sku, name, points, active, b.published === false ? 0 : 1, clean(b.category, 60),
+      String(b.description || '').trim().slice(0, 1000), clean(b.price, 40), imageId, order, b.removeImage ? 1 : 0).run();
+  // tidy up images nobody uses any more (only ones older than 1 hour, so a fresh upload is never lost)
+  await env.DB.prepare('DELETE FROM product_images WHERE created_at < ? AND id NOT IN (SELECT image_id FROM products WHERE image_id IS NOT NULL)')
+    .bind(Date.now() - 3600000).run();
   return json({ success: true, sku });
 }
+// POST /api/admin/products/seed  -> one-click import of the current website product list
+const SEED = [
+  ['Wall Care and Paint', 'ConFixed PuttyMax', 'Wall putty for a smooth, even base before painting.'],
+  ['Wall Care and Paint', 'ConFixed PuttyAlpha', 'Wall putty for a clean, durable finish.'],
+  ['Wall Care and Paint', 'ConFixed CementPaint', 'Cement-based paint for exterior and rough surfaces.'],
+  ['Tile and Stone Fixing', 'TileBond- Pro', 'Tile adhesive for dependable everyday fixing.'],
+  ['Tile and Stone Fixing', 'Tilebond- Max', 'High-strength adhesive for demanding tile and stone work.'],
+  ['Tile and Stone Fixing', 'ConFixed TileGrout', 'Grout for neat, uniform tile joints.'],
+  ['Tile and Stone Fixing', 'ConFixed EpoGrout 3K', 'Three-component epoxy grout for durable joints.'],
+  ['Tile and Stone Fixing', 'ConFixed EpoGrout glow', 'Epoxy grout with a glow effect for decorative designs.'],
+  ['Waterproofing', 'ConFixed SBR Latex', 'Latex additive for waterproofing and bonding.'],
+  ['Waterproofing', 'ConFixed DampCare', 'Protection against dampness on walls.'],
+  ['Waterproofing', 'ConFixed RoofCoat', 'Waterproof coating for roofs and terraces.'],
+  ['Tile and Stone Care', 'ConFixed TileCare', 'Care product for tile cleaning and upkeep.'],
+  ['Tile and Stone Care', 'ConFixed StoneCare', 'Care product for natural stone surfaces.'],
+  ['Tools and Accessories', 'ConFixed NotchTrowel', 'Notched trowel for even adhesive spreading.'],
+  ['Tools and Accessories', 'ConFixed tile leveling wedges and clips', 'Leveling system for flat, lippage-free tiling.'],
+  ['Tools and Accessories', 'ConFixed RubberMallet', 'Rubber mallet for setting tiles without damage.'],
+  ['Tools and Accessories', 'ConFixed TileSpacer', 'Spacers for consistent joint widths.'],
+  ['Tools and Accessories', 'ConFixed PuttyScraper', 'Scraper for applying and finishing putty.'],
+];
+async function adminSeed({ request, env }) {
+  if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
+  const r = await env.DB.batch(SEED.map((x, i) => env.DB.prepare(
+    `INSERT OR IGNORE INTO products (sku, name, points, active, published, category, description, sort_order) VALUES (?, ?, 1, 0, 1, ?, ?, ?)`)
+    .bind(slugSku(x[1]), x[1], x[0], x[2], i)));
+  return json({ success: true, added: r.reduce((n, x) => n + x.meta.changes, 0) });
+}
+// POST /api/admin/upload-image { dataUrl }  (JPG/PNG/WebP, max ~400 KB; the dashboard shrinks photos automatically)
+async function adminUploadImage({ request, env }) {
+  if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
+  const b = await readJson(request, 700000);
+  const m = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/.exec(String((b && b.dataUrl) || ''));
+  if (!m) return json({ error: 'Upload a JPG, PNG or WebP image.' }, 400);
+  if (m[2].length > 550000) return json({ error: 'Image is too large (max about 400 KB).' }, 413);
+  const bytes = Uint8Array.from(atob(m[2]), (c) => c.charCodeAt(0));
+  const ok = (m[1] === 'image/jpeg' && bytes[0] === 0xff && bytes[1] === 0xd8) ||
+    (m[1] === 'image/png' && bytes[0] === 0x89 && bytes[1] === 0x50) ||
+    (m[1] === 'image/webp' && bytes[0] === 0x52 && bytes[8] === 0x57);
+  if (!ok) return json({ error: 'That file is not a valid image.' }, 400);
+  const id = randomHex(12);
+  await env.DB.prepare('INSERT INTO product_images (id, mime, data, created_at) VALUES (?, ?, ?, ?)').bind(id, m[1], m[2], Date.now()).run();
+  return json({ success: true, id, url: '/api/image?id=' + id });
+}
+
+// ---------- Public: website product list + images ----------
+// GET /api/catalog
+async function handleCatalog({ env }) {
+  const { results } = await env.DB.prepare(
+    'SELECT sku, name, category, description, price, image_id FROM products WHERE published = 1 ORDER BY sort_order, name').all();
+  return json({ products: results.map((p) => ({
+    sku: p.sku, name: p.name, category: p.category || '', description: p.description || '', price: p.price || '',
+    image: p.image_id ? '/api/image?id=' + p.image_id : null })) }, 200, { 'Cache-Control': 'public, max-age=60' });
+}
+// GET /api/image?id=...
+async function handleImage({ request, env }) {
+  const id = new URL(request.url).searchParams.get('id') || '';
+  const r = /^[a-f0-9]{24}$/.test(id) ? await env.DB.prepare('SELECT mime, data FROM product_images WHERE id = ?').bind(id).first() : null;
+  if (!r) return json({ error: 'Not found.' }, 404);
+  return new Response(Uint8Array.from(atob(r.data), (c) => c.charCodeAt(0)), {
+    headers: { 'Content-Type': r.mime, 'Cache-Control': 'public, max-age=31536000, immutable', 'X-Content-Type-Options': 'nosniff' } });
+}
+
+// ---------- Monthly report (admin) ----------
+// GET /api/admin/report?month=YYYY-MM   (months follow Indian time, IST)
+async function adminReport({ request, env }) {
+  if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
+  const IST = 330 * 60000;
+  let month = new URL(request.url).searchParams.get('month') || '';
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) month = new Date(Date.now() + IST).toISOString().slice(0, 7);
+  const [y, mo] = month.split('-').map(Number);
+  const start = Date.UTC(y, mo - 1, 1) - IST, end = Date.UTC(y, mo, 1) - IST;
+  const [earn, red, gift, dl] = await Promise.all([
+    env.DB.prepare(`SELECT dealer_id, COUNT(*) AS n, SUM(points) AS pts FROM points_ledger WHERE type = 'scan' AND created_at >= ?1 AND created_at < ?2 GROUP BY dealer_id`).bind(start, end).all(),
+    env.DB.prepare(`SELECT dealer_id, type, status, COUNT(*) AS n, SUM(points) AS pts, SUM(amount_inr) AS inr FROM redemptions WHERE created_at >= ?1 AND created_at < ?2 GROUP BY dealer_id, type, status`).bind(start, end).all(),
+    env.DB.prepare(`SELECT c.dealer_id, m.title, c.status, COUNT(*) AS n, SUM(c.points) AS pts FROM milestone_claims c JOIN milestones m ON m.id = c.milestone_id WHERE c.created_at >= ?1 AND c.created_at < ?2 GROUP BY c.dealer_id, m.title, c.status`).bind(start, end).all(),
+    env.DB.prepare('SELECT dealer_id, name, shop_name, phone FROM dealers').all(),
+  ]);
+  const info = {}; dl.results.forEach((d) => { info[d.dealer_id] = d; });
+  const D = {};
+  const row = (id) => (D[id] ||= { dealerId: id, name: (info[id] || {}).name || '', shop: (info[id] || {}).shop_name || '', phone: (info[id] || {}).phone || '',
+    coupons: 0, pointsEarned: 0, pointsRedeemed: 0, moneyUsedInr: 0, moneyPendingInr: 0, gifts: 0, giftPoints: 0 });
+  const T = { couponsScanned: 0, pointsEarned: 0, pointsRedeemed: 0, moneyUsedInr: 0, moneyPendingInr: 0, giftsClaimed: 0, giftPoints: 0 };
+  const byType = {}, byGift = {};
+  earn.results.forEach((e) => { const r = row(e.dealer_id); r.coupons += e.n; r.pointsEarned += e.pts; T.couponsScanned += e.n; T.pointsEarned += e.pts; });
+  red.results.forEach((x) => {
+    if (x.status === 'rejected') return; // rejected requests were refunded
+    const r = row(x.dealer_id);
+    r.pointsRedeemed += x.pts; T.pointsRedeemed += x.pts;
+    if (x.status === 'approved') { r.moneyUsedInr += x.inr; T.moneyUsedInr += x.inr; } else { r.moneyPendingInr += x.inr; T.moneyPendingInr += x.inr; }
+    const t = (byType[x.type] ||= { requests: 0, points: 0, approvedInr: 0, pendingInr: 0 });
+    t.requests += x.n; t.points += x.pts; if (x.status === 'approved') t.approvedInr += x.inr; else t.pendingInr += x.inr;
+  });
+  gift.results.forEach((g) => {
+    if (g.status === 'rejected') return;
+    const r = row(g.dealer_id); r.gifts += g.n; r.giftPoints += g.pts; T.giftsClaimed += g.n; T.giftPoints += g.pts;
+    const m = (byGift[g.title] ||= { title: g.title, claimed: 0, fulfilled: 0, pending: 0, points: 0 });
+    m.claimed += g.n; m.points += g.pts; if (g.status === 'fulfilled') m.fulfilled += g.n; else m.pending += g.n;
+  });
+  const dealers = Object.values(D).sort((a, b) => b.pointsEarned - a.pointsEarned);
+  return json({ month, totals: { ...T, activeDealers: dealers.length }, redemptionsByType: byType, gifts: Object.values(byGift), dealers });
+}
+
 // POST /api/admin/coupons/generate { sku, quantity (1-500), batch } -> codes are shown ONCE
 async function adminGenerate({ request, env }) {
   if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
@@ -788,7 +921,7 @@ async function adminClaimAct({ request, env }) {
   return json({ error: 'action must be fulfil or reject.' }, 400);
 }
 
-const REWARD_HANDLERS = new Set([handleClaim, adminClaimsList, adminClaimAct, handleScan, handleSummary, handleRedeem, adminProductsList, adminProductSave,
+const REWARD_HANDLERS = new Set([handleCatalog, handleImage, adminSeed, adminUploadImage, adminReport, handleClaim, adminClaimsList, adminClaimAct, handleScan, handleSummary, handleRedeem, adminProductsList, adminProductSave,
   adminGenerate, adminRedemptionsList, adminRedemptionAct, adminMilestonesList, adminMilestoneSave]);
 
 // ---------- Router ----------
@@ -834,6 +967,11 @@ const ROUTES = {
   'POST /api/admin/claims': adminClaimAct,
   'GET /api/admin/products': adminProductsList,
   'POST /api/admin/products': adminProductSave,
+  'POST /api/admin/products/seed': adminSeed,
+  'POST /api/admin/upload-image': adminUploadImage,
+  'GET /api/admin/report': adminReport,
+  'GET /api/catalog': handleCatalog,
+  'GET /api/image': handleImage,
   'POST /api/admin/coupons/generate': adminGenerate,
   'GET /api/admin/redemptions': adminRedemptionsList,
   'POST /api/admin/redemptions': adminRedemptionAct,
