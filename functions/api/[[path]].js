@@ -425,6 +425,7 @@ async function adminAction({ request, env }) {
 const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; // no 0/O/1/I/L
 const REDEEM_MIN = { cash: 500, bill_adjustment: 200, gift_card: 500 }; // minimum points per request (change freely)
 const pointValue = (env) => (Number(env.POINT_VALUE_INR) > 0 ? Number(env.POINT_VALUE_INR) : 1); // Rs per point
+const claimDeducts = (env) => env.MILESTONE_CLAIM_DEDUCTS !== 'false'; // claiming a milestone costs its points unless set to 'false'
 let rewardsReady = false;
 
 async function ensureRewards(env) {
@@ -438,6 +439,7 @@ async function ensureRewards(env) {
     `CREATE TABLE IF NOT EXISTS redemptions (id TEXT PRIMARY KEY, dealer_id TEXT NOT NULL, type TEXT NOT NULL CHECK (type IN ('cash','bill_adjustment','gift_card')), points INTEGER NOT NULL, amount_inr REAL NOT NULL, note TEXT, status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','rejected')), admin_note TEXT, created_at INTEGER NOT NULL, processed_at INTEGER)`,
     `CREATE TABLE IF NOT EXISTS milestones (id INTEGER PRIMARY KEY AUTOINCREMENT, points INTEGER NOT NULL UNIQUE, title TEXT NOT NULL, description TEXT)`,
     `CREATE TABLE IF NOT EXISTS achievements (dealer_id TEXT NOT NULL, milestone_id INTEGER NOT NULL, unlocked_at INTEGER NOT NULL, PRIMARY KEY (dealer_id, milestone_id))`,
+    `CREATE TABLE IF NOT EXISTS milestone_claims (dealer_id TEXT NOT NULL, milestone_id INTEGER NOT NULL, points INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','fulfilled','rejected')), admin_note TEXT, created_at INTEGER NOT NULL, processed_at INTEGER, PRIMARY KEY (dealer_id, milestone_id))`,
     `CREATE TABLE IF NOT EXISTS scan_limits (dealer_id TEXT PRIMARY KEY, fails INTEGER NOT NULL, window_start INTEGER NOT NULL, locked_until INTEGER NOT NULL DEFAULT 0)`,
     `CREATE TABLE IF NOT EXISTS app_meta (k TEXT PRIMARY KEY, v TEXT)`,
   ];
@@ -552,8 +554,9 @@ async function handleSummary({ request, env }) {
   const t = await totals(env, id);
   const fresh = await syncAchievements(env, id, t.lifetime);
   const [ms, hist, reds] = await Promise.all([
-    env.DB.prepare(`SELECT m.id, m.points, m.title, m.description, a.unlocked_at FROM milestones m
-                    LEFT JOIN achievements a ON a.milestone_id = m.id AND a.dealer_id = ? ORDER BY m.points`).bind(id).all(),
+    env.DB.prepare(`SELECT m.id, m.points, m.title, m.description, a.unlocked_at, c.status AS claim_status FROM milestones m
+                    LEFT JOIN achievements a ON a.milestone_id = m.id AND a.dealer_id = ?1
+                    LEFT JOIN milestone_claims c ON c.milestone_id = m.id AND c.dealer_id = ?1 ORDER BY m.points`).bind(id).all(),
     env.DB.prepare('SELECT points, type, note, created_at FROM points_ledger WHERE dealer_id = ? ORDER BY id DESC LIMIT 15').bind(id).all(),
     env.DB.prepare('SELECT id, type, points, amount_inr, status, admin_note, created_at FROM redemptions WHERE dealer_id = ? ORDER BY created_at DESC LIMIT 10').bind(id).all(),
   ]);
@@ -561,7 +564,7 @@ async function handleSummary({ request, env }) {
     dealer: { dealerId: id, name: dealer.name, shopName: dealer.shop_name }, ...t,
     milestones: ms.results, newlyUnlocked: fresh.map((m) => m.id),
     history: hist.results, redemptions: reds.results,
-    rules: { minPoints: REDEEM_MIN, pointValueInr: pointValue(env) },
+    rules: { minPoints: REDEEM_MIN, pointValueInr: pointValue(env), milestoneClaimDeducts: claimDeducts(env) },
   });
 }
 
@@ -704,7 +707,88 @@ async function adminMilestoneSave({ request, env }) {
   return json({ success: true });
 }
 
-const REWARD_HANDLERS = new Set([handleScan, handleSummary, handleRedeem, adminProductsList, adminProductSave,
+
+// POST /api/rewards/claim { milestoneId }  -> deducts the milestone's points from the balance (unless MILESTONE_CLAIM_DEDUCTS=false)
+async function handleClaim({ request, env }) {
+  const dealer = await authDealer(request, env);
+  if (!dealer) return json({ error: 'Please log in.' }, 401);
+  const body = (await readJson(request)) || {};
+  const mid = Number(body.milestoneId);
+  if (!Number.isInteger(mid)) return json({ error: 'Choose a milestone.' }, 400);
+  const id = dealer.dealer_id, now = Date.now(), deduct = claimDeducts(env);
+
+  const before = await totals(env, id);
+  await syncAchievements(env, id, before.lifetime);
+
+  const stmts = [env.DB.prepare(
+    `INSERT INTO milestone_claims (dealer_id, milestone_id, points, status, created_at)
+     SELECT ?1, m.id, m.points, 'pending', ?2 FROM milestones m
+     WHERE m.id = ?3
+       AND EXISTS (SELECT 1 FROM achievements a WHERE a.dealer_id = ?1 AND a.milestone_id = m.id)
+       AND (?4 = 0 OR (SELECT COALESCE(SUM(points),0) FROM points_ledger WHERE dealer_id = ?1) >= m.points)
+     ON CONFLICT(dealer_id, milestone_id) DO UPDATE SET status='pending', points=excluded.points,
+       created_at=excluded.created_at, admin_note=NULL, processed_at=NULL
+       WHERE milestone_claims.status = 'rejected'`).bind(id, now, mid, deduct ? 1 : 0)];
+  if (deduct) {
+    stmts.push(env.DB.prepare(
+      `INSERT INTO points_ledger (dealer_id, points, type, ref, note, created_at)
+       SELECT ?1, -c.points, 'redeem', ?2, 'Milestone: ' || m.title, ?3
+       FROM milestone_claims c JOIN milestones m ON m.id = c.milestone_id
+       WHERE c.dealer_id = ?1 AND c.milestone_id = ?4 AND c.created_at = ?3 AND c.status = 'pending'`)
+      .bind(id, `MS-${id}-${mid}-${now}`, now, mid));
+  }
+  const r = await env.DB.batch(stmts);
+  if (!r[0].meta.changes) { // explain why nothing happened
+    const m = await env.DB.prepare('SELECT title, points FROM milestones WHERE id = ?').bind(mid).first();
+    if (!m) return json({ error: 'Milestone not found.' }, 404);
+    const ach = await env.DB.prepare('SELECT 1 AS x FROM achievements WHERE dealer_id = ? AND milestone_id = ?').bind(id, mid).first();
+    if (!ach) return json({ error: 'This milestone is not unlocked yet.' }, 400);
+    const cl = await env.DB.prepare('SELECT status FROM milestone_claims WHERE dealer_id = ? AND milestone_id = ?').bind(id, mid).first();
+    if (cl) return json({ error: 'You have already claimed this reward.' }, 409);
+    return json({ error: `You need ${m.points} available points to claim this. Your balance is ${before.balance}.` }, 400);
+  }
+  const m = await env.DB.prepare('SELECT title FROM milestones WHERE id = ?').bind(mid).first();
+  return json({ success: true, title: m.title, deducted: deduct, ...(await totals(env, id)) });
+}
+
+// GET /api/admin/claims?status=pending|fulfilled|rejected|all
+async function adminClaimsList({ request, env }) {
+  if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
+  const status = new URL(request.url).searchParams.get('status') || 'pending';
+  const sql = `SELECT c.dealer_id, c.milestone_id, c.points, c.status, c.admin_note, c.created_at, m.title, d.name, d.shop_name, d.phone
+               FROM milestone_claims c JOIN milestones m ON m.id = c.milestone_id JOIN dealers d ON d.dealer_id = c.dealer_id`;
+  const q = status === 'all' ? env.DB.prepare(sql + ' ORDER BY c.created_at DESC LIMIT 200')
+    : env.DB.prepare(sql + ' WHERE c.status = ? ORDER BY c.created_at DESC LIMIT 200').bind(status);
+  return json({ claims: (await q.all()).results });
+}
+// POST /api/admin/claims { dealerId, milestoneId, action: fulfil|reject, note }  (reject refunds the deducted points)
+async function adminClaimAct({ request, env }) {
+  if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
+  const b = (await readJson(request)) || {};
+  const did = clean(b.dealerId, 20).toUpperCase(), mid = Number(b.milestoneId), note = clean(b.note, 200), now = Date.now();
+  if (b.action === 'fulfil') {
+    const r = await env.DB.prepare(`UPDATE milestone_claims SET status='fulfilled', admin_note=?, processed_at=? WHERE dealer_id=? AND milestone_id=? AND status='pending'`)
+      .bind(note, now, did, mid).run();
+    return r.meta.changes ? json({ success: true, status: 'fulfilled' }) : json({ error: 'Not found or already processed.' }, 409);
+  }
+  if (b.action === 'reject') {
+    const r = await env.DB.batch([
+      env.DB.prepare(`UPDATE milestone_claims SET status='rejected', admin_note=?, processed_at=? WHERE dealer_id=? AND milestone_id=? AND status='pending'`)
+        .bind(note, now, did, mid),
+      env.DB.prepare(`INSERT INTO points_ledger (dealer_id, points, type, ref, note, created_at)
+                      SELECT c.dealer_id, c.points, 'refund', 'MSR-' || c.dealer_id || '-' || c.milestone_id || '-' || c.created_at, 'Milestone claim rejected', ?
+                      FROM milestone_claims c
+                      WHERE c.dealer_id = ? AND c.milestone_id = ? AND c.status = 'rejected' AND c.processed_at = ?
+                        AND EXISTS (SELECT 1 FROM points_ledger l WHERE l.type = 'redeem'
+                                    AND l.ref = 'MS-' || c.dealer_id || '-' || c.milestone_id || '-' || c.created_at)`)
+        .bind(now, did, mid, now),
+    ]);
+    return r[0].meta.changes ? json({ success: true, status: 'rejected' }) : json({ error: 'Not found or already processed.' }, 409);
+  }
+  return json({ error: 'action must be fulfil or reject.' }, 400);
+}
+
+const REWARD_HANDLERS = new Set([handleClaim, adminClaimsList, adminClaimAct, handleScan, handleSummary, handleRedeem, adminProductsList, adminProductSave,
   adminGenerate, adminRedemptionsList, adminRedemptionAct, adminMilestonesList, adminMilestoneSave]);
 
 // ---------- Router ----------
@@ -725,6 +809,8 @@ async function handlePing({ env }) {
     tables,
     otpSecret: !!env.OTP_SECRET,
     adminToken: !!env.ADMIN_TOKEN,
+    milestoneClaim: true, // present only in versions that have the milestone-claim route
+    milestoneClaimDeducts: claimDeducts(env),
     otpRequired: env.OTP_REQUIRED !== 'false',
     smsReady: !!(env.FAST2SMS_API_KEY || env.SMS_API_KEY) || env.DEV_MODE === 'true',
     smsRoute: String(env.FAST2SMS_ROUTE || 'otp').toLowerCase(),
@@ -743,6 +829,9 @@ const ROUTES = {
   'GET /api/rewards/summary': handleSummary,
   'POST /api/rewards/scan': handleScan,
   'POST /api/rewards/redeem': handleRedeem,
+  'POST /api/rewards/claim': handleClaim,
+  'GET /api/admin/claims': adminClaimsList,
+  'POST /api/admin/claims': adminClaimAct,
   'GET /api/admin/products': adminProductsList,
   'POST /api/admin/products': adminProductSave,
   'POST /api/admin/coupons/generate': adminGenerate,
