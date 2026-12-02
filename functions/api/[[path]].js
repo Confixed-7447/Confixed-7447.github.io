@@ -4,7 +4,8 @@
 //          /api/me  /api/logout  /api/admin/dealers
 // Needs (Cloudflare dashboard, NOT a wrangler file):
 //   D1 binding  DB   |  secrets  ADMIN_TOKEN, OTP_SECRET
-//   optional: SMS_API_URL, SMS_API_KEY  (or DEV_MODE=true for private testing only)
+//   OTP SMS (Fast2SMS): FAST2SMS_API_KEY  (+ FAST2SMS_ROUTE, FAST2SMS_SENDER_ID, FAST2SMS_MESSAGE_ID for DLT)
+//   OTP_REQUIRED=false turns the OTP step off
 
 const enc = new TextEncoder();
 
@@ -51,7 +52,7 @@ function randomInt(max) {
   return v % max;
 }
 
-const generateOtp = () => String(randomInt(1000000)).padStart(6, '0');
+const generateOtp = () => String(100000 + randomInt(900000)); // 6 digits, no leading zero
 
 function generateDealerId() {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no look-alike characters
@@ -107,32 +108,52 @@ function isAdmin(request, env) {
   return h.startsWith('Bearer ') && safeEqual(h.slice(7), env.ADMIN_TOKEN);
 }
 
-// Sends the OTP to the dealer's phone.
-// Cloudflare cannot send SMS by itself, so connect an SMS provider
-// (MSG91, Fast2SMS, Twilio, etc.). For India, the OTP message template
-// usually has to be registered (DLT) with the provider first.
+// Sends the OTP to the dealer's phone using Fast2SMS (https://www.fast2sms.com).
+// Settings (Cloudflare Pages -> Settings -> Variables and secrets):
+//   FAST2SMS_API_KEY    (secret)  your Fast2SMS "Dev API" authorization key
+//   FAST2SMS_ROUTE      optional  "otp" (default) or "dlt"
+//   FAST2SMS_SENDER_ID  only for route "dlt": your approved 6-letter DLT header
+//   FAST2SMS_MESSAGE_ID only for route "dlt": your approved template message ID
+// The template for route "dlt" must contain exactly one variable: the OTP.
 async function sendOtp(env, phone, otp) {
   // Local testing only. NEVER set DEV_MODE=true on the live site.
   if (env.DEV_MODE === 'true') {
     console.log(`[DEV] OTP for ${phone}: ${otp}`);
     return { devOtp: otp };
   }
-  if (!env.SMS_API_URL || !env.SMS_API_KEY) {
-    throw new Error('SMS provider is not configured');
+  const apiKey = env.FAST2SMS_API_KEY || env.SMS_API_KEY;
+  if (!apiKey) throw new Error('FAST2SMS_API_KEY is not set');
+
+  const route = String(env.FAST2SMS_ROUTE || 'otp').toLowerCase();
+  let payload;
+  if (route === 'dlt') {
+    if (!env.FAST2SMS_SENDER_ID || !env.FAST2SMS_MESSAGE_ID) {
+      throw new Error('FAST2SMS_SENDER_ID and FAST2SMS_MESSAGE_ID are required for route dlt');
+    }
+    payload = { route: 'dlt', sender_id: env.FAST2SMS_SENDER_ID, message: env.FAST2SMS_MESSAGE_ID,
+                variables_values: otp, numbers: phone };
+  } else {
+    // Fast2SMS sends this as "Your OTP: 123456". The OTP must be numeric.
+    payload = { route: 'otp', variables_values: otp, numbers: phone };
   }
-  // Adjust URL, headers and body to match your provider's API documentation.
-  const res = await fetch(env.SMS_API_URL, {
+
+  const res = await fetch('https://www.fast2sms.com/dev/bulkV2', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${env.SMS_API_KEY}` },
-    body: JSON.stringify({
-      to: '91' + phone,
-      message: `Your ConFixed dealer login OTP is ${otp}. It is valid for 5 minutes. Do not share it.`,
-    }),
+    // Fast2SMS wants the bare key in the "authorization" header (no "Bearer ").
+    headers: { authorization: apiKey, 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
   });
-  if (!res.ok) throw new Error('SMS provider error ' + res.status);
+  const text = await res.text();
+  let data = {};
+  try { data = JSON.parse(text); } catch (e) { /* not JSON */ }
+
+  // Fast2SMS can answer HTTP 200 with {"return": false}, so check the body, not only the status.
+  if (!res.ok || data.return !== true) {
+    const reason = Array.isArray(data.message) ? data.message.join(' ') : (data.message || text);
+    throw new Error(`Fast2SMS rejected the request (HTTP ${res.status}, code ${data.status_code ?? 'n/a'}): ${String(reason).slice(0, 200)}`);
+  }
   return {};
 }
-
 
 // POST /api/register
 // Body: { name, phone, shopName, address, password }
@@ -264,8 +285,11 @@ async function handleLogin({ request, env }) {
   try {
     sent = await sendOtp(env, dealer.phone, otp);
   } catch (e) {
-    console.error('OTP send failed', e && e.message);
-    return json({ error: 'Could not send OTP. Please try again.' }, 502);
+    console.error('OTP send failed:', e && e.message);
+    const out502 = { error: 'Could not send OTP. Please try again.' };
+    // Temporary debugging aid: set OTP_DEBUG=true to see the real reason on screen.
+    if (env.OTP_DEBUG === 'true') out502.detail = String((e && e.message) || e).slice(0, 300);
+    return json(out502, 502);
   }
 
   const out = {
@@ -415,7 +439,8 @@ async function handlePing({ env }) {
     otpSecret: !!env.OTP_SECRET,
     adminToken: !!env.ADMIN_TOKEN,
     otpRequired: env.OTP_REQUIRED !== 'false',
-    smsReady: !!(env.SMS_API_URL && env.SMS_API_KEY) || env.DEV_MODE === 'true',
+    smsReady: !!(env.FAST2SMS_API_KEY || env.SMS_API_KEY) || env.DEV_MODE === 'true',
+    smsRoute: String(env.FAST2SMS_ROUTE || 'otp').toLowerCase(),
   });
 }
 
