@@ -5,33 +5,244 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="robots" content="noindex, nofollow">
 <title>Website Content | ConFixed</title>
-<link rel="stylesheet" href="../admin-assets/panel.css">
+<style>
+:root{--teal:#009999;--teal-d:#007777;--black:#111;--bg:#f4f8f8;--red:#c0392b;--line:#e3eaea;--gray:#555}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:'Segoe UI',Tahoma,sans-serif;background:var(--bg);color:var(--black);line-height:1.5}
+.top{background:var(--black);color:#fff;padding:.7rem 1.1rem;display:flex;justify-content:space-between;align-items:center;border-bottom:4px solid var(--teal);position:sticky;top:0;z-index:20;gap:.6rem}
+.top b span{color:var(--teal)}.top div a,.top div button{color:#9ee;background:none;border:0;font:inherit;font-weight:700;font-size:.88rem;text-decoration:none;margin-left:.9rem;cursor:pointer}
+.layout{display:flex;min-height:calc(100vh - 60px)}
+.side{width:200px;background:#fff;border-right:1px solid var(--line);padding:.8rem 0;flex:none}
+.side a{display:block;padding:.65rem 1.2rem;color:var(--black);text-decoration:none;font-weight:700;font-size:.92rem;border-left:4px solid transparent}
+.side a.on,.side a:hover{background:var(--bg);color:var(--teal-d);border-left-color:var(--teal)}
+main{flex:1;padding:1.2rem;min-width:0;max-width:1100px}
+@media(max-width:760px){.layout{display:block}.side{width:auto;display:flex;overflow-x:auto;border-right:0;border-bottom:1px solid var(--line);padding:0}.side a{white-space:nowrap;border-left:0;border-bottom:3px solid transparent;padding:.7rem .9rem}.side a.on{border-bottom-color:var(--teal)}main{padding:.8rem}}
+h1{font-size:1.3rem;margin-bottom:1rem}h2{font-size:1.05rem;margin-bottom:.7rem}
+.box{background:#fff;border-radius:8px;padding:1.1rem;margin-bottom:1.1rem;box-shadow:0 2px 10px rgba(0,0,0,.06);border-top:4px solid var(--teal)}
+label{display:block;font-weight:700;font-size:.86rem;margin-top:.6rem}
+input,select,textarea{width:100%;padding:.6rem;border:1px solid #ccd6d6;border-radius:6px;font:inherit;margin:.25rem 0 .4rem;background:#fff}
+input:focus,select:focus,textarea:focus{outline:2px solid var(--teal)}textarea{min-height:90px}
+button.b,a.b{display:inline-block;font:inherit;font-weight:700;border:0;border-radius:6px;padding:.5rem 1rem;cursor:pointer;background:var(--teal);color:#fff;text-decoration:none}
+.b.dark{background:var(--black)}.b.bad{background:var(--red)}.b.ghost{background:#e3eaea;color:var(--black)}.b.sm{padding:.3rem .7rem;font-size:.85rem;margin-left:.3rem}
+.bar{display:flex;gap:.6rem;flex-wrap:wrap;align-items:flex-end;margin-bottom:.8rem}.bar>div{flex:1;min-width:130px}.bar .b{margin-bottom:.4rem}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:.8rem;margin-bottom:1rem}
+.c{background:#fff;border-radius:8px;padding:.8rem;border-left:4px solid var(--teal);box-shadow:0 2px 8px rgba(0,0,0,.05)}.c b{display:block;font-size:1.4rem}.c span{font-size:.8rem;color:var(--gray)}
+.c.warn{border-left-color:#e0a800}
+.row{display:flex;justify-content:space-between;gap:.6rem;align-items:center;padding:.6rem 0;border-bottom:1px dashed var(--line);flex-wrap:wrap}
+.row small{color:var(--gray);display:block}.row .acts{margin-left:auto}
+.tag{display:inline-block;font-size:.7rem;font-weight:700;padding:.05rem .55rem;border-radius:20px;background:#e3eaea;margin-right:.3rem;text-transform:uppercase}
+.tag.on{background:#d6f3ee;color:#00695c}.tag.warn{background:#fff3cd;color:#8a6d00}.tag.red{background:#fdecea;color:var(--red)}
+.scroll{overflow-x:auto}table{width:100%;border-collapse:collapse;font-size:.86rem}th,td{padding:.45rem .6rem;text-align:left;border-bottom:1px solid var(--line);white-space:nowrap}th{background:var(--bg)}td.n,th.n{text-align:right}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:1rem}@media(max-width:700px){.two{grid-template-columns:1fr}}
+.toast{position:fixed;left:50%;bottom:1.2rem;transform:translateX(-50%);padding:.7rem 1.2rem;border-radius:30px;color:#fff;font-weight:700;z-index:99;max-width:92vw}
+.toast.ok{background:var(--teal-d)}.toast.err{background:var(--red)}
+.login{max-width:380px;margin:12vh auto;padding:0 1rem}
+.note{color:var(--gray);font-size:.82rem;margin-top:.5rem}.warnbox{background:#fff7e0;border-left:4px solid #e0a800;padding:.7rem 1rem;border-radius:6px;margin-bottom:1rem;font-size:.9rem}
+.share{height:10px;border-radius:6px;background:#e3eaea;overflow:hidden;margin:.4rem 0}.share i{display:block;height:100%;background:var(--teal)}
+@media print{.top,.side,.bar,.no-print{display:none}}
+</style>
 </head>
 <body>
 <div id="app"></div>
-<script src="../admin-assets/panel.js?v=1"></script>
-<script src="cms.js?v=1"></script>
 <script>
-// Self-check: if the admin does not start, list which files are missing from the site.
-window.addEventListener('load', function () {
-  setTimeout(function () {
-    var a = document.getElementById('app'); if (!a || a.children.length) return;
-    var files = ['../admin-assets/panel.css', '../admin-assets/panel.js', 'cms.js'];
-    a.innerHTML = '<div id="chk" style="max-width:560px;margin:10vh auto;padding:1rem;font-family:Segoe UI,Arial,sans-serif"><h2>Admin page could not start</h2><p>Checking files&hellip;</p></div>';
-    Promise.all(files.map(function (f) {
-      var u = new URL(f, location.href);
-      return fetch(u, { cache: 'no-store' }).then(function (r) { return { p: u.pathname, ok: r.ok && (r.headers.get('content-type') || '').indexOf('text/html') < 0 }; })
-        .catch(function () { return { p: u.pathname, ok: false }; });
-    })).then(function (res) {
-      var all = res.every(function (x) { return x.ok; });
-      var h = '<h2>Admin page could not start</h2><ul style="line-height:1.9">';
-      res.forEach(function (x) { h += '<li>' + (x.ok ? '&#10004; ' : '&#10008; <b>MISSING</b> ') + x.p + '</li>'; });
-      h += '</ul><p>' + (all ? 'All files are present. Reload once (hard refresh); if it stays blank, open the browser console and check the error.'
-        : 'Add each missing file to exactly that path in your GitHub repository, then wait for the deployment to finish and reload.') + '</p>';
-      document.getElementById('chk').innerHTML = h;
-    });
-  }, 800);
+// If anything fails to start, show the error on screen instead of a blank page.
+window.addEventListener('error', function (e) {
+  var a = document.getElementById('app');
+  if (a && !a.children.length) a.innerHTML = '<p style="padding:1rem;font-family:sans-serif"><b>Admin could not start.</b><br>' + String(e.message).replace(/</g, '&lt;') + '</p>';
 });
+</script>
+<script>
+// Shared shell for the admin modules (login, navigation, API calls, small helpers).
+window.P = (function () {
+  var cfg, token = '', view, side;
+  function $(id) { return document.getElementById(id); }
+  function el(t, c, x) { var e = document.createElement(t); if (c) e.className = c; if (x !== undefined) e.textContent = x; return e; }
+  function n(v) { return Number(v || 0).toLocaleString('en-IN'); }
+  function inr(v) { return '\u20B9' + Number(v || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 }); }
+  function date(ms) { return new Date(ms).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }); }
+  function say(t, ok) { var x = el('div', 'toast ' + (ok ? 'ok' : 'err'), t); document.body.appendChild(x); setTimeout(function () { x.remove(); }, ok ? 3000 : 5000); }
+  async function api(m, p, b) {
+    var r = await fetch(p, { method: m, headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: b ? JSON.stringify(b) : undefined });
+    var d = {}; try { d = await r.json(); } catch (e) {}
+    if (r.status === 401) { logout('Token not accepted. Please log in again.'); }
+    return { status: r.status, data: d, ok: r.status >= 200 && r.status < 300 };
+  }
+  function table(head, rows, numFrom) {
+    var w = el('div', 'scroll'), t = el('table'), h = el('tr');
+    head.forEach(function (x, i) { h.appendChild(el('th', i >= (numFrom == null ? 99 : numFrom) ? 'n' : '', x)); }); t.appendChild(h);
+    rows.forEach(function (r) { var tr = el('tr'); r.forEach(function (x, i) { tr.appendChild(el('td', i >= (numFrom == null ? 99 : numFrom) ? 'n' : '', x)); }); t.appendChild(tr); });
+    w.appendChild(t); return w;
+  }
+  function cards(list) {
+    var g = el('div', 'cards');
+    list.forEach(function (x) { var c = el('div', 'c' + (x[2] ? ' warn' : '')); c.appendChild(el('b', '', x[1])); c.appendChild(el('span', '', x[0])); g.appendChild(c); });
+    return g;
+  }
+  function box(title) { var b = el('div', 'box'); if (title) b.appendChild(el('h2', '', title)); return b; }
+  var loaded = {};
+  function loadScript(url) {
+    if (loaded[url]) return loaded[url];
+    return (loaded[url] = new Promise(function (res, rej) { var s = document.createElement('script'); s.src = url; s.onload = res; s.onerror = function () { delete loaded[url]; rej(new Error('Could not load ' + url)); }; document.head.appendChild(s); }));
+  }
+  function download(name, blob) { var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); }
+  function csv(name, rows) {
+    var q = function (v) { return '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"'; };
+    download(name, new Blob(['\uFEFF' + rows.map(function (r) { return r.map(q).join(','); }).join('\n')], { type: 'text/csv' }));
+  }
+  function logout(msg) {
+    token = ''; sessionStorage.removeItem(cfg.key); document.getElementById('app').innerHTML = ''; showLogin(msg);
+  }
+  function showLogin(msg) {
+    var app = $('app'); app.innerHTML = '';
+    var w = el('div', 'login'), b = box(cfg.title + ' \u2013 Login');
+    b.appendChild(el('label', '', 'Access token')); var i = el('input'); i.type = 'password'; i.autocomplete = 'off'; b.appendChild(i);
+    var btn = el('button', 'b', 'Enter'); b.appendChild(btn);
+    if (msg) b.appendChild(el('p', 'note', msg));
+    b.appendChild(el('p', 'note', 'This area is private. Your token is kept only while this tab is open.'));
+    btn.onclick = function () { token = i.value.trim(); if (token) { sessionStorage.setItem(cfg.key, token); start(); } };
+    i.onkeydown = function (e) { if (e.key === 'Enter') btn.onclick(); };
+    w.appendChild(b); app.appendChild(w);
+  }
+  async function start() {
+    var r = await api('GET', cfg.verify);
+    if (!r.ok) { if (r.status !== 401) { token = ''; sessionStorage.removeItem(cfg.key); showLogin('Server error. Please try again.'); } return; }
+    var app = $('app'); app.innerHTML = '';
+    var top = el('div', 'top'), t = el('b'); t.innerHTML = '<span>CON</span>Fixed \u00B7 '; t.appendChild(document.createTextNode(cfg.title));
+    var r2 = el('div'); var home = el('a', '', '\u2190 Admin home'); home.href = '../admin.html'; var lo = el('button', '', 'Logout'); lo.onclick = function () { logout(); };
+    r2.appendChild(home); r2.appendChild(lo); top.appendChild(t); top.appendChild(r2); app.appendChild(top);
+    var lay = el('div', 'layout'); side = el('nav', 'side'); view = el('main');
+    cfg.tabs.forEach(function (tb) { var a = el('a', '', tb.label); a.href = '#' + tb.id; a.id = 'tab-' + tb.id; side.appendChild(a); });
+    lay.appendChild(side); lay.appendChild(view); app.appendChild(lay);
+    window.onhashchange = route; route();
+  }
+  function route() {
+    var id = location.hash.slice(1) || cfg.tabs[0].id, tb = cfg.tabs.filter(function (x) { return x.id === id; })[0] || cfg.tabs[0];
+    Array.prototype.forEach.call(side.children, function (a) { a.classList.toggle('on', a.id === 'tab-' + tb.id); });
+    view.innerHTML = ''; view.appendChild(el('h1', '', tb.label)); var c = el('div'); view.appendChild(c); tb.render(c); // fresh container per visit
+  }
+  function init(c) { cfg = c; token = sessionStorage.getItem(c.key) || ''; token ? start() : showLogin(); }
+  return { init: init, api: api, el: el, $: $, n: n, inr: inr, date: date, say: say, table: table, cards: cards, box: box, csv: csv, download: download, loadScript: loadScript };
+})();
+</script>
+<script>
+// Website Content module: Overview, Products (add / edit / photos), Email.
+(function () {
+  var el = P.el, $ = P.$;
+
+  // ---------- Overview ----------
+  async function overview(v) {
+    var pr = await P.api('GET', '/api/admin/products'), em = await P.api('GET', '/api/admin/email/log');
+    var ps = pr.data.products || [], sent = (em.data.emails || []).filter(function (e) { return e.status === 'sent'; }).length;
+    v.appendChild(P.cards([['Products', P.n(ps.length)], ['Shown on website', P.n(ps.filter(function (p) { return p.published; }).length)],
+      ['Hidden', P.n(ps.filter(function (p) { return !p.published; }).length)], ['Without photo', P.n(ps.filter(function (p) { return !p.image_id; }).length), true], ['Emails sent (recent)', P.n(sent)]]));
+    var b = P.box('Quick actions');
+    [['Add a product', '#products'], ['Send an email', '#email']].forEach(function (x) { var a = el('a', 'b', x[0]); a.href = x[1]; a.style.marginRight = '.5rem'; b.appendChild(a); });
+    var s = el('a', 'b ghost', 'View website products page'); s.href = '../products.html'; s.target = '_blank'; b.appendChild(s);
+    b.appendChild(el('p', 'note', 'Changes you save here appear on the website within about a minute. No GitHub or Cloudflare steps are needed.'));
+    v.appendChild(b);
+  }
+
+  // ---------- Products ----------
+  function products(v) {
+    var editing = null, imageId = null, removeImg = false;
+    v.insertAdjacentHTML('beforeend', '<div class="bar"><div><button class="b" id="addBtn">&#43; Add Product</button> <button class="b ghost" id="seedBtn">Import current website products</button></div></div>' +
+      '<div class="box" id="form" style="display:none"><h2 id="ft">Add Product</h2>' +
+      '<label>Product name *</label><input id="fName" placeholder="ConFixed WaterSeal Pro">' +
+      '<div class="two"><div><label>Category</label><input id="fCat" list="cats" placeholder="Waterproofing"><datalist id="cats"></datalist></div><div><label>Price (shown on website)</label><input id="fPrice" placeholder="Rs 850 / 20 kg (optional)"></div></div>' +
+      '<label>Description</label><textarea id="fDesc" placeholder="What it is and where to use it"></textarea>' +
+      '<label>Photo</label><input id="fFile" type="file" accept="image/jpeg,image/png,image/webp"><img id="prev" alt="" style="display:none;max-width:160px;max-height:160px;border-radius:8px;margin:.4rem 0"><div><button class="b ghost" id="rmImg" style="display:none">Remove photo</button></div>' +
+      '<div class="two"><div><label>Position on page (smaller = earlier)</label><input id="fOrder" type="number" value="0"></div><div><label>SKU (code, set once)</label><input id="fSku" placeholder="auto from name"></div></div>' +
+      '<label><input type="checkbox" id="fPub" checked style="width:auto;margin-right:.5rem">Show on website</label>' +
+      '<label><input type="checkbox" id="fAct" style="width:auto;margin-right:.5rem">Enable reward coupons for this product</label>' +
+      '<div id="ptsBox" style="display:none"><label>Reward points per coupon</label><input id="fPts" type="number" min="1" placeholder="e.g. 100"></div>' +
+      '<div style="margin-top:1rem"><button class="b" id="saveBtn">Save product</button> <button class="b ghost" id="cancelBtn">Cancel</button></div></div>' +
+      '<div class="box"><h2>All products <span id="count" style="color:#555;font-weight:400"></span></h2><div id="list"></div></div>');
+    function show(p) {
+      editing = p || null; imageId = null; removeImg = false; $('form').style.display = 'block'; $('ft').textContent = p ? 'Edit Product' : 'Add Product';
+      $('fName').value = p ? p.name : ''; $('fCat').value = p && p.category || ''; $('fPrice').value = p && p.price || ''; $('fDesc').value = p && p.description || '';
+      $('fOrder').value = p ? p.sort_order : 0; $('fSku').value = p ? p.sku : ''; $('fSku').disabled = !!p; $('fPub').checked = p ? !!p.published : true; $('fAct').checked = p ? !!p.active : false;
+      $('fPts').value = p && p.active ? p.points : ''; $('ptsBox').style.display = $('fAct').checked ? 'block' : 'none'; $('fFile').value = '';
+      var pv = $('prev'); if (p && p.image_id) { pv.src = '/api/image?id=' + p.image_id; pv.style.display = 'block'; $('rmImg').style.display = 'inline-block'; } else { pv.style.display = 'none'; $('rmImg').style.display = 'none'; }
+      $('form').scrollIntoView({ behavior: 'smooth' });
+    }
+    function shrink(file) { // resize in the browser (max 900px, JPEG) so uploads stay small
+      return new Promise(function (res, rej) {
+        var img = new Image(), u = URL.createObjectURL(file);
+        img.onload = function () {
+          var s = Math.min(1, 900 / Math.max(img.width, img.height)), c = document.createElement('canvas'); c.width = Math.round(img.width * s); c.height = Math.round(img.height * s);
+          var x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(u);
+          var q = .85, d = c.toDataURL('image/jpeg', q); while (d.length > 520000 && q > .4) { q -= .1; d = c.toDataURL('image/jpeg', q); } res(d);
+        };
+        img.onerror = function () { rej(new Error('bad image')); }; img.src = u;
+      });
+    }
+    $('fFile').onchange = async function () {
+      var f = this.files[0]; if (!f) return;
+      try {
+        var d = await shrink(f), r = await P.api('POST', '/api/admin/upload-image', { dataUrl: d });
+        if (!r.ok) return P.say(r.data.error || 'Upload failed', false);
+        imageId = r.data.id; removeImg = false; $('prev').src = d; $('prev').style.display = 'block'; $('rmImg').style.display = 'inline-block'; P.say('Photo ready. Click Save product.', true);
+      } catch (e) { P.say('Could not read that image.', false); }
+    };
+    $('rmImg').onclick = function () { imageId = null; removeImg = true; $('prev').style.display = 'none'; $('fFile').value = ''; this.style.display = 'none'; };
+    $('fAct').onchange = function () { $('ptsBox').style.display = this.checked ? 'block' : 'none'; };
+    $('addBtn').onclick = function () { show(null); }; $('cancelBtn').onclick = function () { $('form').style.display = 'none'; };
+    $('saveBtn').onclick = async function () {
+      var b = { name: $('fName').value, sku: editing ? editing.sku : $('fSku').value, category: $('fCat').value, price: $('fPrice').value, description: $('fDesc').value,
+        sortOrder: Number($('fOrder').value) || 0, published: $('fPub').checked, active: $('fAct').checked, points: Number($('fPts').value), imageId: imageId, removeImage: removeImg };
+      var r = await P.api('POST', '/api/admin/products', b);
+      if (r.ok) { P.say('Saved. The website updates within a minute.', true); $('form').style.display = 'none'; load(); } else P.say(r.data.error || 'Save failed', false);
+    };
+    $('seedBtn').onclick = async function () {
+      if (!confirm('Add the 18 products currently on your website to this list? Existing ones are not duplicated.')) return;
+      var r = await P.api('POST', '/api/admin/products/seed', {}); r.ok ? (P.say(r.data.added + ' products imported.', true), load()) : P.say(r.data.error || 'Failed', false);
+    };
+    async function load() {
+      var r = await P.api('GET', '/api/admin/products'), all = r.data.products || [], l = $('list'); l.innerHTML = ''; $('count').textContent = '(' + all.length + ')';
+      var dl = $('cats'); dl.innerHTML = ''; all.map(function (p) { return p.category; }).filter(function (c, i, a) { return c && a.indexOf(c) === i; }).forEach(function (c) { var o = el('option'); o.value = c; dl.appendChild(o); });
+      if (!all.length) l.appendChild(el('p', '', 'No products yet. Click "Add Product", or import your current website products.'));
+      all.forEach(function (p) {
+        var row = el('div', 'row'), left = el('div'); left.style.display = 'flex'; left.style.gap = '.8rem'; left.style.alignItems = 'center';
+        var im = p.image_id ? el('img') : el('div', 'tag', 'No photo'); if (p.image_id) im.src = '/api/image?id=' + p.image_id; im.style.cssText = 'width:60px;height:60px;object-fit:cover;border-radius:8px;flex:none'; left.appendChild(im);
+        var i = el('div'); i.appendChild(el('b', '', p.name)); i.appendChild(el('small', '', [p.category, p.price].filter(Boolean).join(' \u00B7 ') || p.sku));
+        var t = el('small'); t.appendChild(el('span', 'tag' + (p.published ? ' on' : ''), p.published ? 'On website' : 'Hidden')); t.appendChild(el('span', 'tag' + (p.active ? ' on' : ''), p.active ? 'Coupons ' + p.points + ' pts' : 'No coupons')); i.appendChild(t);
+        left.appendChild(i); row.appendChild(left);
+        var a = el('div', 'acts'), e = el('button', 'b dark sm', 'Edit'); e.onclick = function () { show(p); }; a.appendChild(e);
+        var d = el('button', 'b bad sm', 'Delete'); d.onclick = async function () { if (!confirm('Delete "' + p.name + '"?')) return; var r = await P.api('POST', '/api/admin/products', { action: 'delete', sku: p.sku }); r.ok ? (P.say('Deleted.', true), load()) : P.say(r.data.error || 'Failed', false); }; a.appendChild(d);
+        row.appendChild(a); l.appendChild(row);
+      });
+    }
+    load();
+  }
+
+  // ---------- Email ----------
+  async function email(v) {
+    var ping = await fetch('/api/ping').then(function (r) { return r.json(); }).catch(function () { return {}; });
+    if (!ping.email) { var w = el('div', 'warnbox'); w.innerHTML = '<b>Email is not set up yet.</b> Create a free account at resend.com, verify your domain, then add two secrets in Cloudflare (Pages &rarr; Settings &rarr; Variables and secrets): <code>EMAIL_API_KEY</code> and <code>EMAIL_FROM</code> (for example <code>ConFixed &lt;info@yourdomain.com&gt;</code>). Redeploy once after adding them.'; v.appendChild(w); }
+    var b = P.box('Compose email');
+    b.insertAdjacentHTML('beforeend', '<label>To (up to 50, separated by comma or new line)</label><textarea id="eTo" style="min-height:60px" placeholder="dealer@example.com, customer@example.com"></textarea>' +
+      '<label>Subject</label><input id="eSub"><label>Reply-to (optional)</label><input id="eRep" type="email" placeholder="support@confixed.com">' +
+      '<label>Message</label><textarea id="eMsg" style="min-height:160px" placeholder="Write your message. Leave a blank line between paragraphs."></textarea>' +
+      '<p class="note">Emails are sent in the ConFixed template with your brand header and footer.</p><button class="b" id="eSend">Send email</button>');
+    v.appendChild(b);
+    var h = P.box('Recent emails'); v.appendChild(h); var hl = el('div'); h.appendChild(hl);
+    async function hist() {
+      var r = await P.api('GET', '/api/admin/email/log'), a = r.data.emails || []; hl.innerHTML = '';
+      if (!a.length) return hl.appendChild(el('p', '', 'No emails sent yet.'));
+      hl.appendChild(P.table(['When', 'Subject', 'To', 'Status'], a.map(function (x) { return [P.date(x.created_at), x.subject, x.recipients.length > 40 ? x.recipients.slice(0, 40) + '\u2026' : x.recipients, x.status === 'sent' ? 'Sent' : 'Failed: ' + x.detail]; })));
+    }
+    $('eSend').onclick = async function () {
+      var btn = this; btn.disabled = true;
+      var r = await P.api('POST', '/api/admin/email/send', { to: $('eTo').value, subject: $('eSub').value, message: $('eMsg').value, replyTo: $('eRep').value });
+      btn.disabled = false;
+      if (r.ok) { P.say('Email sent to ' + r.data.sent + ' recipient(s).', true); $('eMsg').value = ''; $('eSub').value = ''; hist(); } else P.say(r.data.error || 'Could not send', false);
+    };
+    hist();
+  }
+
+  P.init({ key: 'cf_cms', title: 'Website Content', verify: '/api/admin/products',
+    tabs: [{ id: 'overview', label: 'Overview', render: overview }, { id: 'products', label: 'Products', render: products }, { id: 'email', label: 'Email', render: email }] });
+})();
 </script>
 </body>
 </html>
