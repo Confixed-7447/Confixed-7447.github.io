@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="robots" content="noindex, nofollow">
-<title>Website Content | ConFixed</title>
+<title>Loyalty & Rewards | ConFixed (v3)</title>
 <style>
 :root{--teal:#009999;--teal-d:#007777;--black:#111;--bg:#f4f8f8;--red:#c0392b;--line:#e3eaea;--gray:#555}
 *{box-sizing:border-box;margin:0;padding:0}
@@ -43,15 +43,15 @@ button.b,a.b{display:inline-block;font:inherit;font-weight:700;border:0;border-r
 </style>
 </head>
 <body>
-<div id="app"></div>
+<div id="app"><noscript>Please turn on JavaScript to use this page.</noscript></div>
 <script>
-// If anything fails to start, show the error on screen instead of a blank page.
-window.addEventListener('error', function (e) {
-  var a = document.getElementById('app');
-  if (a && !a.children.length) a.innerHTML = '<p style="padding:1rem;font-family:sans-serif"><b>Admin could not start.</b><br>' + String(e.message).replace(/</g, '&lt;') + '</p>';
-});
-</script>
-<script>
+(function () { // shows the error on screen instead of a blank page
+  window.addEventListener('error', function (e) {
+    var a = document.getElementById('app');
+    if (a && !a.children.length) a.innerHTML = '<p style="padding:1rem;font-family:sans-serif"><b>Admin could not start.</b><br>' + String(e.message).replace(/</g, '&lt;') + '</p>';
+  });
+})();
+;
 // Shared shell for the admin modules (login, navigation, API calls, small helpers).
 window.P = (function () {
   var cfg, token = '', view, side;
@@ -123,126 +123,245 @@ window.P = (function () {
   function init(c) { cfg = c; token = sessionStorage.getItem(c.key) || ''; token ? start() : showLogin(); }
   return { init: init, api: api, el: el, $: $, n: n, inr: inr, date: date, say: say, table: table, cards: cards, box: box, csv: csv, download: download, loadScript: loadScript };
 })();
-</script>
-<script>
-// Website Content module: Overview, Products (add / edit / photos), Email.
+;
+// Loyalty & Rewards module: Overview, Dealers, Coupons, Redemptions, Milestones & Claims, Reports (reports.js).
 (function () {
   var el = P.el, $ = P.$;
+  function sel(opts, val) { var s = el('select'); opts.forEach(function (o) { var x = el('option', '', o[1]); x.value = o[0]; s.appendChild(x); }); if (val) s.value = val; return s; }
+  function field(label, node) { var d = el('div'); d.appendChild(el('label', '', label)); d.appendChild(node); return d; }
+  function input(ph, type) { var i = el('input'); if (ph) i.placeholder = ph; if (type) i.type = type; return i; }
+  function btn(t, cls, fn) { var b = el('button', 'b ' + (cls || '') + ' sm', t); b.onclick = fn; return b; }
+  function tag(t, cls) { return el('span', 'tag ' + (cls || ''), t); }
+  function empty(l, t) { l.appendChild(el('p', '', t)); }
 
   // ---------- Overview ----------
   async function overview(v) {
-    var pr = await P.api('GET', '/api/admin/products'), em = await P.api('GET', '/api/admin/email/log');
-    var ps = pr.data.products || [], sent = (em.data.emails || []).filter(function (e) { return e.status === 'sent'; }).length;
-    v.appendChild(P.cards([['Products', P.n(ps.length)], ['Shown on website', P.n(ps.filter(function (p) { return p.published; }).length)],
-      ['Hidden', P.n(ps.filter(function (p) { return !p.published; }).length)], ['Without photo', P.n(ps.filter(function (p) { return !p.image_id; }).length), true], ['Emails sent (recent)', P.n(sent)]]));
-    var b = P.box('Quick actions');
-    [['Add a product', '#products'], ['Send an email', '#email']].forEach(function (x) { var a = el('a', 'b', x[0]); a.href = x[1]; a.style.marginRight = '.5rem'; b.appendChild(a); });
-    var s = el('a', 'b ghost', 'View website products page'); s.href = '../products.html'; s.target = '_blank'; b.appendChild(s);
-    b.appendChild(el('p', 'note', 'Changes you save here appear on the website within about a minute. No GitHub or Cloudflare steps are needed.'));
+    var r = await P.api('GET', '/api/admin/overview'); if (!r.ok) return v.appendChild(el('p', '', r.data.error || 'Could not load.'));
+    var d = r.data;
+    v.appendChild(P.cards([['Dealers', P.n(d.dealers.total)], ['Active dealers', P.n(d.dealers.active)], ['Waiting for approval', P.n(d.dealers.pending), d.dealers.pending > 0],
+      ['Coupons issued', P.n(d.coupons.total)], ['Coupons used', P.n(d.coupons.used)], ['Scans today', P.n(d.today.scans)], ['Points issued today', P.n(d.today.pts)],
+      ['Redemptions to process', P.n(d.pendingRedemptions.n) + ' (' + P.inr(d.pendingRedemptions.inr) + ')', d.pendingRedemptions.n > 0], ['Gift claims to deliver', P.n(d.pendingClaims), d.pendingClaims > 0]]));
+    var b = P.box('Go to'); [['Review dealers', '#dealers'], ['Generate coupons', '#coupons'], ['Process redemptions', '#redemptions'], ['Gift claims', '#milestones'], ['Reports', '#reports']].forEach(function (x) { var a = el('a', 'b', x[0]); a.href = x[1]; a.style.cssText = 'margin:0 .5rem .5rem 0'; b.appendChild(a); });
     v.appendChild(b);
   }
 
-  // ---------- Products ----------
-  function products(v) {
-    var editing = null, imageId = null, removeImg = false;
-    v.insertAdjacentHTML('beforeend', '<div class="bar"><div><button class="b" id="addBtn">&#43; Add Product</button> <button class="b ghost" id="seedBtn">Import current website products</button></div></div>' +
-      '<div class="box" id="form" style="display:none"><h2 id="ft">Add Product</h2>' +
-      '<label>Product name *</label><input id="fName" placeholder="ConFixed WaterSeal Pro">' +
-      '<div class="two"><div><label>Category</label><input id="fCat" list="cats" placeholder="Waterproofing"><datalist id="cats"></datalist></div><div><label>Price (shown on website)</label><input id="fPrice" placeholder="Rs 850 / 20 kg (optional)"></div></div>' +
-      '<label>Description</label><textarea id="fDesc" placeholder="What it is and where to use it"></textarea>' +
-      '<label>Photo</label><input id="fFile" type="file" accept="image/jpeg,image/png,image/webp"><img id="prev" alt="" style="display:none;max-width:160px;max-height:160px;border-radius:8px;margin:.4rem 0"><div><button class="b ghost" id="rmImg" style="display:none">Remove photo</button></div>' +
-      '<div class="two"><div><label>Position on page (smaller = earlier)</label><input id="fOrder" type="number" value="0"></div><div><label>SKU (code, set once)</label><input id="fSku" placeholder="auto from name"></div></div>' +
-      '<label><input type="checkbox" id="fPub" checked style="width:auto;margin-right:.5rem">Show on website</label>' +
-      '<label><input type="checkbox" id="fAct" style="width:auto;margin-right:.5rem">Enable reward coupons for this product</label>' +
-      '<div id="ptsBox" style="display:none"><label>Reward points per coupon</label><input id="fPts" type="number" min="1" placeholder="e.g. 100"></div>' +
-      '<div style="margin-top:1rem"><button class="b" id="saveBtn">Save product</button> <button class="b ghost" id="cancelBtn">Cancel</button></div></div>' +
-      '<div class="box"><h2>All products <span id="count" style="color:#555;font-weight:400"></span></h2><div id="list"></div></div>');
-    function show(p) {
-      editing = p || null; imageId = null; removeImg = false; $('form').style.display = 'block'; $('ft').textContent = p ? 'Edit Product' : 'Add Product';
-      $('fName').value = p ? p.name : ''; $('fCat').value = p && p.category || ''; $('fPrice').value = p && p.price || ''; $('fDesc').value = p && p.description || '';
-      $('fOrder').value = p ? p.sort_order : 0; $('fSku').value = p ? p.sku : ''; $('fSku').disabled = !!p; $('fPub').checked = p ? !!p.published : true; $('fAct').checked = p ? !!p.active : false;
-      $('fPts').value = p && p.active ? p.points : ''; $('ptsBox').style.display = $('fAct').checked ? 'block' : 'none'; $('fFile').value = '';
-      var pv = $('prev'); if (p && p.image_id) { pv.src = '/api/image?id=' + p.image_id; pv.style.display = 'block'; $('rmImg').style.display = 'inline-block'; } else { pv.style.display = 'none'; $('rmImg').style.display = 'none'; }
-      $('form').scrollIntoView({ behavior: 'smooth' });
+  // ---------- Dealers ----------
+  function dealers(v) {
+    var st = sel([['all', 'All'], ['pending', 'Waiting for approval'], ['active', 'Active'], ['suspended', 'Suspended'], ['rejected', 'Rejected']], 'all'), q = input('Search name, phone, shop or ID'), go = el('button', 'b', 'Search');
+    var bar = el('div', 'bar'); bar.appendChild(field('Status', st)); bar.appendChild(field('Search', q)); bar.appendChild(go); v.appendChild(bar);
+    var box = P.box(), list = el('div'); box.appendChild(list); v.appendChild(box);
+    async function act(d, action) {
+      if ((action === 'reject' || action === 'suspend') && !confirm(action + ' ' + d.name + '?')) return;
+      var r = await P.api('POST', '/api/admin/dealers', { dealerId: d.dealer_id, action: action }); r.ok ? (P.say(d.name + ' is now ' + r.data.status, true), load()) : P.say(r.data.error || 'Failed', false);
     }
-    function shrink(file) { // resize in the browser (max 900px, JPEG) so uploads stay small
-      return new Promise(function (res, rej) {
-        var img = new Image(), u = URL.createObjectURL(file);
-        img.onload = function () {
-          var s = Math.min(1, 900 / Math.max(img.width, img.height)), c = document.createElement('canvas'); c.width = Math.round(img.width * s); c.height = Math.round(img.height * s);
-          var x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(u);
-          var q = .85, d = c.toDataURL('image/jpeg', q); while (d.length > 520000 && q > .4) { q -= .1; d = c.toDataURL('image/jpeg', q); } res(d);
-        };
-        img.onerror = function () { rej(new Error('bad image')); }; img.src = u;
-      });
-    }
-    $('fFile').onchange = async function () {
-      var f = this.files[0]; if (!f) return;
-      try {
-        var d = await shrink(f), r = await P.api('POST', '/api/admin/upload-image', { dataUrl: d });
-        if (!r.ok) return P.say(r.data.error || 'Upload failed', false);
-        imageId = r.data.id; removeImg = false; $('prev').src = d; $('prev').style.display = 'block'; $('rmImg').style.display = 'inline-block'; P.say('Photo ready. Click Save product.', true);
-      } catch (e) { P.say('Could not read that image.', false); }
-    };
-    $('rmImg').onclick = function () { imageId = null; removeImg = true; $('prev').style.display = 'none'; $('fFile').value = ''; this.style.display = 'none'; };
-    $('fAct').onchange = function () { $('ptsBox').style.display = this.checked ? 'block' : 'none'; };
-    $('addBtn').onclick = function () { show(null); }; $('cancelBtn').onclick = function () { $('form').style.display = 'none'; };
-    $('saveBtn').onclick = async function () {
-      var b = { name: $('fName').value, sku: editing ? editing.sku : $('fSku').value, category: $('fCat').value, price: $('fPrice').value, description: $('fDesc').value,
-        sortOrder: Number($('fOrder').value) || 0, published: $('fPub').checked, active: $('fAct').checked, points: Number($('fPts').value), imageId: imageId, removeImage: removeImg };
-      var r = await P.api('POST', '/api/admin/products', b);
-      if (r.ok) { P.say('Saved. The website updates within a minute.', true); $('form').style.display = 'none'; load(); } else P.say(r.data.error || 'Save failed', false);
-    };
-    $('seedBtn').onclick = async function () {
-      if (!confirm('Add the 18 products currently on your website to this list? Existing ones are not duplicated.')) return;
-      var r = await P.api('POST', '/api/admin/products/seed', {}); r.ok ? (P.say(r.data.added + ' products imported.', true), load()) : P.say(r.data.error || 'Failed', false);
-    };
     async function load() {
-      var r = await P.api('GET', '/api/admin/products'), all = r.data.products || [], l = $('list'); l.innerHTML = ''; $('count').textContent = '(' + all.length + ')';
-      var dl = $('cats'); dl.innerHTML = ''; all.map(function (p) { return p.category; }).filter(function (c, i, a) { return c && a.indexOf(c) === i; }).forEach(function (c) { var o = el('option'); o.value = c; dl.appendChild(o); });
-      if (!all.length) l.appendChild(el('p', '', 'No products yet. Click "Add Product", or import your current website products.'));
-      all.forEach(function (p) {
-        var row = el('div', 'row'), left = el('div'); left.style.display = 'flex'; left.style.gap = '.8rem'; left.style.alignItems = 'center';
-        var im = p.image_id ? el('img') : el('div', 'tag', 'No photo'); if (p.image_id) im.src = '/api/image?id=' + p.image_id; im.style.cssText = 'width:60px;height:60px;object-fit:cover;border-radius:8px;flex:none'; left.appendChild(im);
-        var i = el('div'); i.appendChild(el('b', '', p.name)); i.appendChild(el('small', '', [p.category, p.price].filter(Boolean).join(' \u00B7 ') || p.sku));
-        var t = el('small'); t.appendChild(el('span', 'tag' + (p.published ? ' on' : ''), p.published ? 'On website' : 'Hidden')); t.appendChild(el('span', 'tag' + (p.active ? ' on' : ''), p.active ? 'Coupons ' + p.points + ' pts' : 'No coupons')); i.appendChild(t);
-        left.appendChild(i); row.appendChild(left);
-        var a = el('div', 'acts'), e = el('button', 'b dark sm', 'Edit'); e.onclick = function () { show(p); }; a.appendChild(e);
-        var d = el('button', 'b bad sm', 'Delete'); d.onclick = async function () { if (!confirm('Delete "' + p.name + '"?')) return; var r = await P.api('POST', '/api/admin/products', { action: 'delete', sku: p.sku }); r.ok ? (P.say('Deleted.', true), load()) : P.say(r.data.error || 'Failed', false); }; a.appendChild(d);
-        row.appendChild(a); l.appendChild(row);
+      var r = await P.api('GET', '/api/admin/dealers?status=' + st.value + '&q=' + encodeURIComponent(q.value)); list.innerHTML = '';
+      var a = r.data.dealers || []; if (!a.length) return empty(list, 'No dealers found.');
+      a.forEach(function (d) {
+        var row = el('div', 'row'), i = el('div'); i.appendChild(el('b', '', d.shop_name + ' \u2013 ' + d.name));
+        i.appendChild(el('small', '', d.phone + ' \u00B7 ' + d.dealer_id + ' \u00B7 registered ' + P.date(d.created_at)));
+        i.appendChild(el('small', '', d.address));
+        var t = el('small'); t.appendChild(tag(d.status, d.status === 'active' ? 'on' : d.status === 'pending' ? 'warn' : 'red')); t.appendChild(tag('Balance ' + P.n(d.balance) + ' pts')); t.appendChild(tag('Earned ' + P.n(d.lifetime) + ' pts')); i.appendChild(t);
+        row.appendChild(i); var a2 = el('div', 'acts');
+        if (d.status === 'pending') { a2.appendChild(btn('Approve', '', function () { act(d, 'approve'); })); a2.appendChild(btn('Reject', 'bad', function () { act(d, 'reject'); })); }
+        else if (d.status === 'active') { a2.appendChild(btn('Suspend', 'bad', function () { act(d, 'suspend'); })); var w = el('a', 'b sm', 'WhatsApp'); w.href = 'https://wa.me/91' + d.phone; w.target = '_blank'; a2.appendChild(w); }
+        else a2.appendChild(btn('Approve / Reactivate', '', function () { act(d, 'approve'); }));
+        row.appendChild(a2); list.appendChild(row);
       });
     }
-    load();
+    go.onclick = load; q.onkeydown = function (e) { if (e.key === 'Enter') load(); }; st.onchange = load; load();
   }
 
-  // ---------- Email ----------
-  async function email(v) {
-    var ping = await fetch('/api/ping').then(function (r) { return r.json(); }).catch(function () { return {}; });
-    if (!ping.email) { var w = el('div', 'warnbox'); w.innerHTML = '<b>Email is not set up yet.</b> Create a free account at resend.com, verify your domain, then add two secrets in Cloudflare (Pages &rarr; Settings &rarr; Variables and secrets): <code>EMAIL_API_KEY</code> and <code>EMAIL_FROM</code> (for example <code>ConFixed &lt;info@yourdomain.com&gt;</code>). Redeploy once after adding them.'; v.appendChild(w); }
-    var b = P.box('Compose email');
-    b.insertAdjacentHTML('beforeend', '<label>To (up to 50, separated by comma or new line)</label><textarea id="eTo" style="min-height:60px" placeholder="dealer@example.com, customer@example.com"></textarea>' +
-      '<label>Subject</label><input id="eSub"><label>Reply-to (optional)</label><input id="eRep" type="email" placeholder="support@confixed.com">' +
-      '<label>Message</label><textarea id="eMsg" style="min-height:160px" placeholder="Write your message. Leave a blank line between paragraphs."></textarea>' +
-      '<p class="note">Emails are sent in the ConFixed template with your brand header and footer.</p><button class="b" id="eSend">Send email</button>');
-    v.appendChild(b);
-    var h = P.box('Recent emails'); v.appendChild(h); var hl = el('div'); h.appendChild(hl);
-    async function hist() {
-      var r = await P.api('GET', '/api/admin/email/log'), a = r.data.emails || []; hl.innerHTML = '';
-      if (!a.length) return hl.appendChild(el('p', '', 'No emails sent yet.'));
-      hl.appendChild(P.table(['When', 'Subject', 'To', 'Status'], a.map(function (x) { return [P.date(x.created_at), x.subject, x.recipients.length > 40 ? x.recipients.slice(0, 40) + '\u2026' : x.recipients, x.status === 'sent' ? 'Sent' : 'Failed: ' + x.detail]; })));
+  // ---------- Coupons ----------
+  async function coupons(v) {
+    var pr = await P.api('GET', '/api/admin/products'), ps = (pr.data.products || []).filter(function (p) { return p.active; });
+    var box = P.box('Generate coupons');
+    if (!ps.length) { box.appendChild(el('p', '', 'No product has coupons enabled yet. In the Website Content module, edit a product and tick "Enable reward coupons".')); v.appendChild(box); }
+    else {
+      var s = sel(ps.map(function (p) { return [p.sku, p.name + ' (' + p.points + ' pts)']; })), qn = input('', 'number'); qn.value = 10; qn.min = 1; qn.max = 500; var bt = input('e.g. Dec-2026-lot1'), go = el('button', 'b', 'Generate');
+      var bar = el('div', 'bar'); bar.appendChild(field('Product', s)); bar.appendChild(field('Quantity (max 500)', qn)); bar.appendChild(field('Batch label (optional)', bt)); bar.appendChild(go); box.appendChild(bar);
+      var warn = el('p', 'warnbox', 'Save these codes now. For security they cannot be shown again.'); warn.style.display = 'none'; var out = el('textarea'); out.readOnly = true; out.style.display = 'none'; out.style.fontFamily = 'monospace';
+      var dl = el('button', 'b dark', 'Download CSV'); dl.style.display = 'none'; box.appendChild(warn); box.appendChild(out); box.appendChild(dl); v.appendChild(box);
+      var last = null;
+      go.onclick = async function () {
+        var r = await P.api('POST', '/api/admin/coupons/generate', { sku: s.value, quantity: Number(qn.value), batch: bt.value }); if (!r.ok) return P.say(r.data.error || 'Failed', false);
+        last = r.data; out.value = last.codes.join('\n'); [warn, out, dl].forEach(function (x) { x.style.display = 'block'; }); P.say(last.codes.length + ' coupons created.', true); batches();
+      };
+      dl.onclick = function () { P.csv('coupons-' + last.sku + '-' + last.batch + '.csv', [['code', 'sku', 'batch', 'points']].concat(last.codes.map(function (c) { return [c, last.sku, last.batch, last.points]; }))); };
     }
-    $('eSend').onclick = async function () {
-      var btn = this; btn.disabled = true;
-      var r = await P.api('POST', '/api/admin/email/send', { to: $('eTo').value, subject: $('eSub').value, message: $('eMsg').value, replyTo: $('eRep').value });
-      btn.disabled = false;
-      if (r.ok) { P.say('Email sent to ' + r.data.sent + ' recipient(s).', true); $('eMsg').value = ''; $('eSub').value = ''; hist(); } else P.say(r.data.error || 'Could not send', false);
-    };
-    hist();
+    var bb = P.box('Coupon batches'), bl = el('div'); bb.appendChild(bl); v.appendChild(bb);
+    async function batches() {
+      var r = await P.api('GET', '/api/admin/batches'), a = r.data.batches || []; bl.innerHTML = '';
+      if (!a.length) return empty(bl, 'No coupons generated yet.');
+      bl.appendChild(P.table(['Created', 'Batch', 'Product', 'Total', 'Used', 'Unused'], a.map(function (x) { return [P.date(x.created_at), x.batch, x.product, P.n(x.total), P.n(x.used), P.n(x.total - x.used)]; }), 3));
+    }
+    batches();
   }
 
-  P.init({ key: 'cf_cms', title: 'Website Content', verify: '/api/admin/products',
-    tabs: [{ id: 'overview', label: 'Overview', render: overview }, { id: 'products', label: 'Products', render: products }, { id: 'email', label: 'Email', render: email }] });
+  // ---------- Redemptions ----------
+  function redemptions(v) {
+    var st = sel([['pending', 'To process'], ['approved', 'Approved'], ['rejected', 'Rejected'], ['all', 'All']]); var bar = el('div', 'bar'); bar.appendChild(field('Show', st)); v.appendChild(bar);
+    var box = P.box(), list = el('div'); box.appendChild(list); v.appendChild(box);
+    async function act(x, action) {
+      var note = prompt(action === 'approve' ? 'Note for the dealer, e.g. paid by UPI (optional):' : 'Reason for rejecting (optional). Points will be refunded:'); if (note === null) return;
+      var r = await P.api('POST', '/api/admin/redemptions', { id: x.id, action: action, note: note }); r.ok ? (P.say(x.id + ' ' + r.data.status, true), load()) : P.say(r.data.error || 'Failed', false);
+    }
+    async function load() {
+      var r = await P.api('GET', '/api/admin/redemptions?status=' + st.value), a = r.data.redemptions || []; list.innerHTML = '';
+      if (!a.length) return empty(list, 'Nothing here.');
+      a.forEach(function (x) {
+        var row = el('div', 'row'), i = el('div'), gift = x.type === 'gift_card';
+        i.appendChild(el('b', '', P.inr(x.amount_inr) + ' \u00B7 ' + P.n(x.points) + ' pts \u00B7 ' + x.type.replace('_', ' ')));
+        i.appendChild(el('small', '', x.shop_name + ' (' + x.name + ') \u00B7 ' + x.phone + ' \u00B7 ' + x.dealer_id));
+        i.appendChild(el('small', '', 'Details: ' + x.note + ' \u00B7 ' + x.id + ' \u00B7 ' + P.date(x.created_at) + (x.admin_note ? ' \u00B7 Note: ' + x.admin_note : '')));
+        var t = el('small'); t.appendChild(tag(gift ? 'Gift settlement' : 'Cash settlement', gift ? 'warn' : 'on')); t.appendChild(tag(x.status, x.status === 'approved' ? 'on' : x.status === 'rejected' ? 'red' : 'warn')); i.appendChild(t);
+        row.appendChild(i);
+        if (x.status === 'pending') { var a2 = el('div', 'acts'); a2.appendChild(btn('Approve', '', function () { act(x, 'approve'); })); a2.appendChild(btn('Reject', 'bad', function () { act(x, 'reject'); })); row.appendChild(a2); }
+        list.appendChild(row);
+      });
+    }
+    st.onchange = load; load();
+  }
+
+  // ---------- Milestones & gift claims ----------
+  function milestones(v) {
+    var cb = P.box('Gift claims'), st = sel([['pending', 'To deliver'], ['fulfilled', 'Delivered'], ['rejected', 'Rejected'], ['all', 'All']]), cl = el('div');
+    var bar = el('div', 'bar'); bar.appendChild(field('Show', st)); cb.appendChild(bar); cb.appendChild(cl); v.appendChild(cb);
+    async function act(x, action) {
+      var note = prompt(action === 'fulfil' ? 'Delivery note (optional):' : 'Reason (optional). Points will be refunded:'); if (note === null) return;
+      var r = await P.api('POST', '/api/admin/claims', { dealerId: x.dealer_id, milestoneId: x.milestone_id, action: action, note: note }); r.ok ? (P.say('Done.', true), claims()) : P.say(r.data.error || 'Failed', false);
+    }
+    async function claims() {
+      var r = await P.api('GET', '/api/admin/claims?status=' + st.value), a = r.data.claims || []; cl.innerHTML = '';
+      if (!a.length) return empty(cl, 'No claims here.');
+      a.forEach(function (x) {
+        var row = el('div', 'row'), i = el('div'); i.appendChild(el('b', '', x.title + ' \u00B7 ' + P.n(x.points) + ' pts'));
+        i.appendChild(el('small', '', x.shop_name + ' (' + x.name + ') \u00B7 ' + x.phone + ' \u00B7 ' + P.date(x.created_at) + (x.admin_note ? ' \u00B7 ' + x.admin_note : '')));
+        var t = el('small'); t.appendChild(tag(x.status, x.status === 'fulfilled' ? 'on' : x.status === 'rejected' ? 'red' : 'warn')); i.appendChild(t); row.appendChild(i);
+        if (x.status === 'pending') { var a2 = el('div', 'acts'); a2.appendChild(btn('Mark delivered', '', function () { act(x, 'fulfil'); })); a2.appendChild(btn('Reject', 'bad', function () { act(x, 'reject'); })); row.appendChild(a2); }
+        cl.appendChild(row);
+      });
+    }
+    st.onchange = claims; claims();
+    var mb = P.box('Milestones (rewards dealers can unlock)'), ml = el('div'); mb.appendChild(ml);
+    var pts = input('', 'number'), title = input('Gold Dealer Hamper'), desc = input(''), save = el('button', 'b', 'Save milestone');
+    var f = el('div', 'bar'); f.appendChild(field('Points needed', pts)); f.appendChild(field('Title', title)); f.appendChild(field('Description', desc)); f.appendChild(save); mb.appendChild(f); v.appendChild(mb);
+    async function ms() {
+      var r = await P.api('GET', '/api/admin/milestones'), a = r.data.milestones || []; ml.innerHTML = '';
+      a.forEach(function (m) { var row = el('div', 'row'), i = el('div'); i.appendChild(el('b', '', P.n(m.points) + ' pts \u00B7 ' + m.title)); i.appendChild(el('small', '', m.description || '')); row.appendChild(i);
+        var a2 = el('div', 'acts'); a2.appendChild(btn('Delete', 'bad', async function () { if (confirm('Delete this milestone?')) { await P.api('POST', '/api/admin/milestones', { action: 'delete', id: m.id }); ms(); } })); row.appendChild(a2); ml.appendChild(row); });
+      if (!a.length) empty(ml, 'No milestones yet.');
+    }
+    save.onclick = async function () { var r = await P.api('POST', '/api/admin/milestones', { points: Number(pts.value), title: title.value, description: desc.value }); r.ok ? (P.say('Saved.', true), ms()) : P.say(r.data.error || 'Failed', false); };
+    ms();
+  }
+
+  window.LOYALTY = { key: 'cf_loyalty', title: 'Loyalty & Rewards', verify: '/api/admin/overview', tabs: [
+    { id: 'overview', label: 'Overview', render: overview }, { id: 'dealers', label: 'Dealers', render: dealers }, { id: 'coupons', label: 'Coupons', render: coupons },
+    { id: 'redemptions', label: 'Redemptions', render: redemptions }, { id: 'milestones', label: 'Milestones & Claims', render: milestones },
+    { id: 'reports', label: 'Reports', render: function (v) { window.renderReports(v); } }] };
 })();
+;
+// Reports: daily / monthly / yearly, all dealers or one dealer, cash vs gift settlement, PDF + Excel + CSV downloads.
+(function () {
+  var el = P.el;
+  var XLSX_URL = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';
+  var PDF_URL = 'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js';
+  var AT_URL = 'https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js';
+  var PERIOD = { day: 'Daily', month: 'Monthly', year: 'Yearly' };
+
+  function nowIST() { return new Date(Date.now() + 330 * 60000).toISOString(); }
+  function bucketLabel(period, b) { return period === 'day' ? b + ':00' : b; }
+  function pct(a, b) { return b > 0 ? Math.round(a / b * 100) : 0; }
+
+  // Plain tables (numbers stay numbers so Excel can calculate with them)
+  function build(R) {
+    var T = R.totals, S = R.settlement, who = R.dealer ? (R.dealerName || '') + ' (' + R.dealer + ')' : 'All dealers';
+    var title = 'ConFixed Loyalty Report \u2013 ' + PERIOD[R.period] + ' \u2013 ' + R.date + ' \u2013 ' + who;
+    return {
+      title: title, file: 'confixed-' + R.period + '-' + R.date + (R.dealer ? '-' + R.dealer : ''),
+      summary: [['Active dealers', T.activeDealers], ['Coupons scanned', T.couponsScanned], ['Points earned', T.pointsEarned], ['Points redeemed', T.pointsRedeemed],
+        ['Money used - approved (INR)', T.moneyUsedInr], ['Money pending (INR)', T.moneyPendingInr], ['Gifts claimed', T.giftsClaimed], ['Points spent on gifts', T.giftPoints]],
+      settleHead: ['Settlement', 'Requests', 'Points', 'Paid (INR)', 'Pending (INR)'],
+      settle: [['Cash (cash + bill adjustment)', S.cash.requests, S.cash.points, S.cash.paidInr, S.cash.pendingInr], ['Gift (gift cards + milestone gifts)', S.gift.requests, S.gift.points, S.gift.paidInr, S.gift.pendingInr]]
+        .concat(Object.keys(R.redemptionsByType).map(function (k) { var x = R.redemptionsByType[k]; return ['  ' + k.replace('_', ' '), x.requests, x.points, x.paidInr, x.pendingInr]; })),
+      giftHead: ['Gift', 'Claimed', 'Delivered', 'Pending', 'Points'], gifts: R.gifts.map(function (g) { return [g.title, g.claimed, g.fulfilled, g.pending, g.points]; }),
+      trendHead: [R.period === 'day' ? 'Hour' : R.period === 'month' ? 'Date' : 'Month', 'Coupons scanned', 'Points earned', 'Points redeemed', 'Money paid (INR)'],
+      trend: R.series.map(function (x) { return [bucketLabel(R.period, x.bucket), x.scans, x.earned, x.redeemedPoints, x.paidInr]; }),
+      dealerHead: ['Dealer ID', 'Name', 'Shop', 'Phone', 'Coupons', 'Points earned', 'Points redeemed', 'Money used (INR)', 'Money pending (INR)', 'Gifts'],
+      dealers: R.dealers.map(function (d) { return [d.dealerId, d.name, d.shop, d.phone, d.coupons, d.pointsEarned, d.pointsRedeemed, d.moneyUsedInr, d.moneyPendingInr, d.gifts]; })
+    };
+  }
+
+  async function toExcel(R) {
+    await P.loadScript(XLSX_URL);
+    var B = build(R), wb = XLSX.utils.book_new();
+    function add(name, aoa) { var ws = XLSX.utils.aoa_to_sheet(aoa); ws['!cols'] = aoa[0].map(function (_, i) { return { wch: Math.min(40, Math.max.apply(null, aoa.map(function (r) { return String(r[i] == null ? '' : r[i]).length; })) + 2) }; }); XLSX.utils.book_append_sheet(wb, ws, name); }
+    add('Summary', [[B.title], [], ['Metric', 'Value']].concat(B.summary));
+    add('Settlement', [B.settleHead].concat(B.settle)); add('Gifts', [B.giftHead].concat(B.gifts)); add('Trend', [B.trendHead].concat(B.trend)); add('Dealers', [B.dealerHead].concat(B.dealers));
+    XLSX.writeFile(wb, B.file + '.xlsx');
+  }
+
+  async function toPdf(R) {
+    await P.loadScript(PDF_URL); await P.loadScript(AT_URL);
+    var B = build(R), doc = new window.jspdf.jsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4' });
+    var L = function (s) { return String(s == null ? '' : s).replace(/[^\x20-\x7E\u00A0-\u00FF]/g, '?'); }; // built-in PDF fonts: Latin text only
+    var M = function (v) { return typeof v === 'number' ? v.toLocaleString('en-IN') : L(v); };
+    doc.setFontSize(15); doc.text(L(B.title), 40, 40); doc.setFontSize(9); doc.setTextColor(100); doc.text('Generated ' + new Date().toLocaleString('en-IN') + ' (amounts in Rs.)', 40, 56); doc.setTextColor(0);
+    var y = 70, head = { fillColor: [0, 153, 153] };
+    function sect(name, h, rows) { if (!rows.length) return; doc.autoTable({ startY: y, head: [h.map(L)], body: rows.map(function (r) { return r.map(M); }), headStyles: head, styles: { fontSize: 8.5 }, margin: { left: 40, right: 40 }, didDrawPage: function () {} }); y = doc.lastAutoTable.finalY + 16; }
+    doc.autoTable({ startY: y, head: [['Metric', 'Value']], body: B.summary.map(function (r) { return [L(r[0]), M(r[1])]; }), headStyles: head, styles: { fontSize: 9 }, margin: { left: 40, right: 40 }, tableWidth: 360 });
+    y = doc.lastAutoTable.finalY + 16;
+    sect('Settlement', B.settleHead, B.settle); sect('Gifts', B.giftHead, B.gifts); sect('Trend', B.trendHead, B.trend); sect('Dealers', B.dealerHead, B.dealers);
+    var pages = doc.getNumberOfPages(); for (var i = 1; i <= pages; i++) { doc.setPage(i); doc.setFontSize(8); doc.text('ConFixed Buildochem \u2013 page ' + i + ' of ' + pages, 40, doc.internal.pageSize.getHeight() - 20); }
+    doc.save(B.file + '.pdf');
+  }
+
+  function toCsv(R) { var B = build(R); P.csv(B.file + '.csv', [[B.title], [], B.dealerHead].concat(B.dealers)); }
+
+  function renderReports(v) {
+    var R = null;
+    var period = el('select'); Object.keys(PERIOD).forEach(function (k) { var o = el('option', '', PERIOD[k]); o.value = k; period.appendChild(o); }); period.value = 'month';
+    var date = el('input'), dealer = el('select'), go = el('button', 'b', 'Generate report');
+    var all = el('option', '', 'All dealers'); all.value = 'all'; dealer.appendChild(all);
+    function setDate() { var t = nowIST(), p = period.value; date.type = p === 'day' ? 'date' : p === 'month' ? 'month' : 'number'; date.value = t.slice(0, p === 'day' ? 10 : p === 'month' ? 7 : 4); if (p === 'year') { date.min = 2020; date.max = 2100; } }
+    function fld(l, n) { var d = el('div'); d.appendChild(el('label', '', l)); d.appendChild(n); return d; }
+    var bar = el('div', 'bar'); bar.appendChild(fld('Report type', period)); bar.appendChild(fld('Date', date)); bar.appendChild(fld('Dealer', dealer)); bar.appendChild(go); v.appendChild(bar);
+    var dl = el('div', 'bar no-print'); dl.style.display = 'none';
+    [['Download Excel', toExcel], ['Download PDF', toPdf], ['Download CSV', toCsv]].forEach(function (x) { var b = el('button', 'b dark', x[0]); b.onclick = async function () { b.disabled = true; try { await x[1](R); } catch (e) { P.say(e.message.indexOf('Could not load') === 0 ? 'Could not load the export library. Check your internet connection.' : 'Export failed: ' + e.message, false); } b.disabled = false; }; dl.appendChild(b); });
+    v.appendChild(dl); var out = el('div'); v.appendChild(out);
+    period.onchange = setDate; setDate();
+    P.api('GET', '/api/admin/dealers?status=all').then(function (r) { (r.data.dealers || []).forEach(function (d) { var o = el('option', '', d.name + ' \u2013 ' + d.shop_name + ' (' + d.dealer_id + ')'); o.value = d.dealer_id; dealer.appendChild(o); }); });
+
+    go.onclick = async function () {
+      var r = await P.api('GET', '/api/admin/report?period=' + period.value + '&date=' + encodeURIComponent(date.value) + '&dealer=' + encodeURIComponent(dealer.value));
+      if (!r.ok) return P.say(r.data.error || 'Could not load report.', false);
+      R = r.data; out.innerHTML = ''; dl.style.display = 'flex'; var T = R.totals, S = R.settlement;
+      var head = P.box(); head.appendChild(el('b', '', PERIOD[R.period] + ' report \u2013 ' + R.date + ' \u2013 ' + (R.dealer ? (R.dealerName || '') + ' (' + R.dealer + ')' : 'All dealers'))); out.appendChild(head);
+      out.appendChild(P.cards([['Active dealers', P.n(T.activeDealers)], ['Coupons scanned', P.n(T.couponsScanned)], ['Points earned', P.n(T.pointsEarned)], ['Points redeemed', P.n(T.pointsRedeemed)],
+        ['Money used (approved)', P.inr(T.moneyUsedInr)], ['Money pending', P.inr(T.moneyPendingInr), T.moneyPendingInr > 0], ['Gifts claimed', P.n(T.giftsClaimed)], ['Points on gifts', P.n(T.giftPoints)]]));
+      // cash vs gift
+      var tot = S.cash.points + S.gift.points, two = el('div', 'two');
+      [['Cash settlement', 'Cash + bill adjustment', S.cash, false], ['Gift settlement', 'Gift cards + milestone gifts', S.gift, true]].forEach(function (x) {
+        var b = P.box(x[0]), s = x[2]; b.appendChild(el('small', '', x[1]));
+        var sh = el('div', 'share'), i = el('i'); i.style.width = pct(s.points, tot) + '%'; sh.appendChild(i); b.appendChild(sh);
+        b.appendChild(el('p', '', pct(s.points, tot) + '% of redeemed points (' + P.n(s.points) + ')'));
+        b.appendChild(el('p', '', 'Requests: ' + P.n(s.requests))); b.appendChild(el('p', '', 'Paid: ' + P.inr(s.paidInr) + ' \u00B7 Pending: ' + P.inr(s.pendingInr)));
+        if (x[3]) b.appendChild(el('p', 'note', 'Milestone gifts are counted in requests and points; they have no rupee value.')); two.appendChild(b);
+      }); out.appendChild(two);
+      var B = build(R), tb = P.box('Settlement by type'); tb.appendChild(P.table(B.settleHead, B.settle.map(function (r) { return [r[0], P.n(r[1]), P.n(r[2]), P.inr(r[3]), P.inr(r[4])]; }), 1)); out.appendChild(tb);
+      var gb = P.box('Gifts claimed'); gb.appendChild(B.gifts.length ? P.table(B.giftHead, B.gifts.map(function (r) { return [r[0], P.n(r[1]), P.n(r[2]), P.n(r[3]), P.n(r[4])]; }), 1) : el('p', '', 'No gifts claimed in this period.')); out.appendChild(gb);
+      var rb = P.box('Trend'); rb.appendChild(B.trend.length ? P.table(B.trendHead, B.trend.map(function (r) { return [r[0], P.n(r[1]), P.n(r[2]), P.n(r[3]), P.inr(r[4])]; }), 1) : el('p', '', 'No activity in this period.')); out.appendChild(rb);
+      var db = P.box('Dealer-wise'); db.appendChild(B.dealers.length ? P.table(B.dealerHead, B.dealers.map(function (r) { return [r[0], r[1], r[2], r[3], P.n(r[4]), P.n(r[5]), P.n(r[6]), P.inr(r[7]), P.inr(r[8]), P.n(r[9])]; }), 4) : el('p', '', 'No dealer activity in this period.')); out.appendChild(db);
+      out.appendChild(el('p', 'note no-print', 'Periods follow Indian time. Redemptions and gifts are counted on the day they were requested; rejected ones are excluded because their points were refunded. PDF files use plain Latin text, so non-English names may show as "?"; Excel keeps all characters.'));
+    };
+    go.onclick();
+  }
+  window.renderReports = renderReports;
+  renderReports.build = build; // exposed for testing
+})();
+;
+P.init(window.LOYALTY);
 </script>
 </body>
 </html>
