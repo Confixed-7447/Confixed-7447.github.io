@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex, nofollow">
+<title>Loyalty & Rewards | ConFixed</title>
+<link rel="stylesheet" href="../admin-assets/panel.css">
+</head>
+<body>
+<div id="app"></div>
+<script src="../admin-assets/panel.js?v=1"></script>
+<script src="loyalty.js?v=1"></script>
+<script src="reports.js?v=1"></script>
+<script>P.init(window.LOYALTY);</script>
+<script>
+// Self-check: if the admin does not start, list which files are missing from the site.
+window.addEventListener('load', function () {
+  setTimeout(function () {
+    var a = document.getElementById('app'); if (!a || a.children.length) return;
+    var files = ['../admin-assets/panel.css', '../admin-assets/panel.js', 'loyalty.js', 'reports.js'];
+    a.innerHTML = '<div id="chk" style="max-width:560px;margin:10vh auto;padding:1rem;font-family:Segoe UI,Arial,sans-serif"><h2>Admin page could not start</h2><p>Checking files&hellip;</p></div>';
+    Promise.all(files.map(function (f) {
+      var u = new URL(f, location.href);
+      return fetch(u, { cache: 'no-store' }).then(function (r) { return { p: u.pathname, ok: r.ok && (r.headers.get('content-type') || '').indexOf('text/html') < 0 }; })
+        .catch(function () { return { p: u.pathname, ok: false }; });
+    })).then(function (res) {
+      var all = res.every(function (x) { return x.ok; });
+      var h = '<h2>Admin page could not start</h2><ul style="line-height:1.9">';
+      res.forEach(function (x) { h += '<li>' + (x.ok ? '&#10004; ' : '&#10008; <b>MISSING</b> ') + x.p + '</li>'; });
+      h += '</ul><p>' + (all ? 'All files are present. Reload once (hard refresh); if it stays blank, open the browser console and check the error.'
+        : 'Add each missing file to exactly that path in your GitHub repository, then wait for the deployment to finish and reload.') + '</p>';
+      document.getElementById('chk').innerHTML = h;
+    });
+  }, 800);
+});
+</script>
+</body>
+</html>
