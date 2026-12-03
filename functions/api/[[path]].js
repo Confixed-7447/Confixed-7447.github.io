@@ -103,9 +103,14 @@ function getCookie(request, name) {
 }
 
 function isAdmin(request, env) {
-  if (!env.ADMIN_TOKEN) return false;
   const h = request.headers.get('Authorization') || '';
-  return h.startsWith('Bearer ') && safeEqual(h.slice(7), env.ADMIN_TOKEN);
+  if (!h.startsWith('Bearer ')) return false;
+  const t = h.slice(7);
+  const path = new URL(request.url).pathname.replace(/\/+$/, '');
+  const cms = /^\/api\/admin\/(products|upload-image|email)/.test(path);           // website-content endpoints
+  const readProducts = request.method === 'GET' && path === '/api/admin/products'; // loyalty may read the product list
+  const ok = (v) => !!v && safeEqual(t, v);
+  return ok(env.ADMIN_TOKEN) || (cms && ok(env.CMS_ADMIN_TOKEN)) || ((!cms || readProducts) && ok(env.LOYALTY_ADMIN_TOKEN));
 }
 
 // Sends the OTP to the dealer's phone using Fast2SMS (https://www.fast2sms.com).
@@ -385,12 +390,16 @@ async function handleLogout({ request, env }) {
 // GET /api/admin/dealers?status=pending   (pending | active | rejected | suspended | all)
 async function adminList({ request, env }) {
   if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
-  const status = new URL(request.url).searchParams.get('status') || 'pending';
-  const cols = 'dealer_id, name, phone, shop_name, address, status, created_at, approved_at';
-  const q = status === 'all'
-    ? env.DB.prepare(`SELECT ${cols} FROM dealers ORDER BY created_at DESC LIMIT 200`)
-    : env.DB.prepare(`SELECT ${cols} FROM dealers WHERE status = ? ORDER BY created_at DESC LIMIT 200`).bind(status);
-  const { results } = await q.all();
+  const sp = new URL(request.url).searchParams;
+  const status = sp.get('status') || 'pending';
+  const q = '%' + clean(sp.get('q') || '', 40).replace(/[%_]/g, '') + '%';
+  const { results } = await env.DB.prepare(
+    `SELECT d.dealer_id, d.name, d.phone, d.shop_name, d.address, d.status, d.created_at, d.approved_at,
+       COALESCE((SELECT SUM(points) FROM points_ledger l WHERE l.dealer_id = d.dealer_id), 0) AS balance,
+       COALESCE((SELECT SUM(points) FROM points_ledger l WHERE l.dealer_id = d.dealer_id AND l.type = 'scan'), 0) AS lifetime
+     FROM dealers d WHERE (?1 = 'all' OR d.status = ?1)
+       AND (d.name LIKE ?2 OR d.phone LIKE ?2 OR d.shop_name LIKE ?2 OR d.dealer_id LIKE ?2)
+     ORDER BY d.created_at DESC LIMIT 300`).bind(status, q).all();
   return json({ dealers: results });
 }
 
@@ -442,6 +451,7 @@ async function ensureRewards(env) {
     `CREATE TABLE IF NOT EXISTS milestone_claims (dealer_id TEXT NOT NULL, milestone_id INTEGER NOT NULL, points INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','fulfilled','rejected')), admin_note TEXT, created_at INTEGER NOT NULL, processed_at INTEGER, PRIMARY KEY (dealer_id, milestone_id))`,
     `CREATE TABLE IF NOT EXISTS scan_limits (dealer_id TEXT PRIMARY KEY, fails INTEGER NOT NULL, window_start INTEGER NOT NULL, locked_until INTEGER NOT NULL DEFAULT 0)`,
     `CREATE TABLE IF NOT EXISTS app_meta (k TEXT PRIMARY KEY, v TEXT)`,
+    `CREATE TABLE IF NOT EXISTS email_log (id INTEGER PRIMARY KEY AUTOINCREMENT, recipients TEXT NOT NULL, subject TEXT NOT NULL, status TEXT NOT NULL, detail TEXT, created_at INTEGER NOT NULL)`,
     `CREATE TABLE IF NOT EXISTS product_images (id TEXT PRIMARY KEY, mime TEXT NOT NULL, data TEXT NOT NULL, created_at INTEGER NOT NULL)`,
   ];
   await env.DB.batch(T.map((q) => env.DB.prepare(q)));
@@ -718,44 +728,122 @@ async function handleImage({ request, env }) {
     headers: { 'Content-Type': r.mime, 'Cache-Control': 'public, max-age=31536000, immutable', 'X-Content-Type-Options': 'nosniff' } });
 }
 
-// ---------- Monthly report (admin) ----------
-// GET /api/admin/report?month=YYYY-MM   (months follow Indian time, IST)
+// ---------- Overview, coupon batches (admin) ----------
+async function adminOverview({ request, env }) {
+  if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
+  const IST = 330 * 60000, today = Math.floor((Date.now() + IST) / 86400000) * 86400000 - IST;
+  const one = (sql, ...b) => env.DB.prepare(sql).bind(...b).first();
+  const [d, r, c, cp, t] = await Promise.all([
+    one(`SELECT COUNT(*) AS total, COALESCE(SUM(status='pending'),0) AS pending, COALESCE(SUM(status='active'),0) AS active FROM dealers`),
+    one(`SELECT COUNT(*) AS n, COALESCE(SUM(amount_inr),0) AS inr FROM redemptions WHERE status = 'pending'`),
+    one(`SELECT COUNT(*) AS n FROM milestone_claims WHERE status = 'pending'`),
+    one(`SELECT COUNT(*) AS total, COALESCE(SUM(status='used'),0) AS used FROM coupons`),
+    one(`SELECT COUNT(*) AS scans, COALESCE(SUM(points),0) AS pts FROM points_ledger WHERE type = 'scan' AND created_at >= ?`, today),
+  ]);
+  return json({ dealers: d, pendingRedemptions: r, pendingClaims: c.n, coupons: cp, today: t });
+}
+async function adminBatches({ request, env }) {
+  if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
+  const { results } = await env.DB.prepare(
+    `SELECT c.batch, p.name AS product, p.sku, COUNT(*) AS total, SUM(c.status = 'used') AS used, MIN(c.created_at) AS created_at
+     FROM coupons c JOIN products p ON p.id = c.product_id GROUP BY c.batch, c.product_id ORDER BY MIN(c.created_at) DESC LIMIT 60`).all();
+  return json({ batches: results });
+}
+
+// ---------- Reports (admin): day / month / year, all dealers or one dealer ----------
+// GET /api/admin/report?period=day|month|year&date=YYYY-MM-DD|YYYY-MM|YYYY&dealer=CF-XXXXXX|all   (Indian time)
 async function adminReport({ request, env }) {
   if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
-  const IST = 330 * 60000;
-  let month = new URL(request.url).searchParams.get('month') || '';
-  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) month = new Date(Date.now() + IST).toISOString().slice(0, 7);
-  const [y, mo] = month.split('-').map(Number);
-  const start = Date.UTC(y, mo - 1, 1) - IST, end = Date.UTC(y, mo, 1) - IST;
-  const [earn, red, gift, dl] = await Promise.all([
-    env.DB.prepare(`SELECT dealer_id, COUNT(*) AS n, SUM(points) AS pts FROM points_ledger WHERE type = 'scan' AND created_at >= ?1 AND created_at < ?2 GROUP BY dealer_id`).bind(start, end).all(),
-    env.DB.prepare(`SELECT dealer_id, type, status, COUNT(*) AS n, SUM(points) AS pts, SUM(amount_inr) AS inr FROM redemptions WHERE created_at >= ?1 AND created_at < ?2 GROUP BY dealer_id, type, status`).bind(start, end).all(),
-    env.DB.prepare(`SELECT c.dealer_id, m.title, c.status, COUNT(*) AS n, SUM(c.points) AS pts FROM milestone_claims c JOIN milestones m ON m.id = c.milestone_id WHERE c.created_at >= ?1 AND c.created_at < ?2 GROUP BY c.dealer_id, m.title, c.status`).bind(start, end).all(),
-    env.DB.prepare('SELECT dealer_id, name, shop_name, phone FROM dealers').all(),
+  const IST = 330 * 60000, sp = new URL(request.url).searchParams;
+  const period = ['day', 'month', 'year'].includes(sp.get('period')) ? sp.get('period') : 'month';
+  let date = sp.get('date') || '';
+  const okDate = { day: /^\d{4}-\d{2}-\d{2}$/, month: /^\d{4}-(0[1-9]|1[0-2])$/, year: /^\d{4}$/ }[period];
+  if (!okDate.test(date)) date = new Date(Date.now() + IST).toISOString().slice(0, { day: 10, month: 7, year: 4 }[period]);
+  const [y, m = 1, d = 1] = date.split('-').map(Number);
+  const start = period === 'year' ? Date.UTC(y, 0, 1) - IST : period === 'month' ? Date.UTC(y, m - 1, 1) - IST : Date.UTC(y, m - 1, d) - IST;
+  const end = period === 'year' ? Date.UTC(y + 1, 0, 1) - IST : period === 'month' ? Date.UTC(y, m, 1) - IST : start + 86400000;
+  const dealerParam = clean(sp.get('dealer') || '', 20).toUpperCase();
+  const dl = dealerParam && dealerParam !== 'ALL' ? dealerParam : null;
+  const fmt = { day: '%H', month: '%Y-%m-%d', year: '%Y-%m' }[period];
+  const bucket = `strftime('${fmt}', (created_at + 19800000) / 1000, 'unixepoch')`;
+  const F = '(?3 IS NULL OR dealer_id = ?3)', W = 'created_at >= ?1 AND created_at < ?2';
+  const q = (sql) => env.DB.prepare(sql).bind(start, end, dl).all();
+  const [earn, red, gift, dlr, sEarn, sRed] = await Promise.all([
+    q(`SELECT dealer_id, COUNT(*) AS n, SUM(points) AS pts FROM points_ledger WHERE type = 'scan' AND ${W} AND ${F} GROUP BY dealer_id`),
+    q(`SELECT dealer_id, type, status, COUNT(*) AS n, SUM(points) AS pts, SUM(amount_inr) AS inr FROM redemptions WHERE ${W} AND ${F} GROUP BY dealer_id, type, status`),
+    q(`SELECT c.dealer_id, m.title, c.status, COUNT(*) AS n, SUM(c.points) AS pts FROM milestone_claims c JOIN milestones m ON m.id = c.milestone_id
+       WHERE c.created_at >= ?1 AND c.created_at < ?2 AND (?3 IS NULL OR c.dealer_id = ?3) GROUP BY c.dealer_id, m.title, c.status`),
+    env.DB.prepare('SELECT dealer_id, name, shop_name, phone FROM dealers WHERE (?1 IS NULL OR dealer_id = ?1)').bind(dl).all(),
+    q(`SELECT ${bucket} AS b, COUNT(*) AS scans, SUM(points) AS earned FROM points_ledger WHERE type = 'scan' AND ${W} AND ${F} GROUP BY b`),
+    q(`SELECT ${bucket} AS b, SUM(CASE WHEN status = 'approved' THEN amount_inr ELSE 0 END) AS paid, SUM(points) AS pts FROM redemptions WHERE status != 'rejected' AND ${W} AND ${F} GROUP BY b`),
   ]);
-  const info = {}; dl.results.forEach((d) => { info[d.dealer_id] = d; });
+  const info = {}; dlr.results.forEach((x) => { info[x.dealer_id] = x; });
   const D = {};
   const row = (id) => (D[id] ||= { dealerId: id, name: (info[id] || {}).name || '', shop: (info[id] || {}).shop_name || '', phone: (info[id] || {}).phone || '',
     coupons: 0, pointsEarned: 0, pointsRedeemed: 0, moneyUsedInr: 0, moneyPendingInr: 0, gifts: 0, giftPoints: 0 });
   const T = { couponsScanned: 0, pointsEarned: 0, pointsRedeemed: 0, moneyUsedInr: 0, moneyPendingInr: 0, giftsClaimed: 0, giftPoints: 0 };
-  const byType = {}, byGift = {};
+  const blank = () => ({ requests: 0, points: 0, paidInr: 0, pendingInr: 0 });
+  const settlement = { cash: blank(), gift: blank() }, byType = {}, byGift = {};
   earn.results.forEach((e) => { const r = row(e.dealer_id); r.coupons += e.n; r.pointsEarned += e.pts; T.couponsScanned += e.n; T.pointsEarned += e.pts; });
   red.results.forEach((x) => {
-    if (x.status === 'rejected') return; // rejected requests were refunded
-    const r = row(x.dealer_id);
+    if (x.status === 'rejected') return; // refunded
+    const r = row(x.dealer_id), paid = x.status === 'approved';
     r.pointsRedeemed += x.pts; T.pointsRedeemed += x.pts;
-    if (x.status === 'approved') { r.moneyUsedInr += x.inr; T.moneyUsedInr += x.inr; } else { r.moneyPendingInr += x.inr; T.moneyPendingInr += x.inr; }
-    const t = (byType[x.type] ||= { requests: 0, points: 0, approvedInr: 0, pendingInr: 0 });
-    t.requests += x.n; t.points += x.pts; if (x.status === 'approved') t.approvedInr += x.inr; else t.pendingInr += x.inr;
+    if (paid) { r.moneyUsedInr += x.inr; T.moneyUsedInr += x.inr; } else { r.moneyPendingInr += x.inr; T.moneyPendingInr += x.inr; }
+    const t = (byType[x.type] ||= blank()), g = x.type === 'gift_card' ? settlement.gift : settlement.cash; // cash = cash + bill adjustment
+    [t, g].forEach((o) => { o.requests += x.n; o.points += x.pts; if (paid) o.paidInr += x.inr; else o.pendingInr += x.inr; });
   });
   gift.results.forEach((g) => {
     if (g.status === 'rejected') return;
     const r = row(g.dealer_id); r.gifts += g.n; r.giftPoints += g.pts; T.giftsClaimed += g.n; T.giftPoints += g.pts;
+    settlement.gift.requests += g.n; settlement.gift.points += g.pts; // milestone gifts have points but no rupee value
     const m = (byGift[g.title] ||= { title: g.title, claimed: 0, fulfilled: 0, pending: 0, points: 0 });
     m.claimed += g.n; m.points += g.pts; if (g.status === 'fulfilled') m.fulfilled += g.n; else m.pending += g.n;
   });
+  const S = {};
+  sEarn.results.forEach((x) => { (S[x.b] ||= { bucket: x.b, scans: 0, earned: 0, paidInr: 0, redeemedPoints: 0 }); S[x.b].scans = x.scans; S[x.b].earned = x.earned; });
+  sRed.results.forEach((x) => { (S[x.b] ||= { bucket: x.b, scans: 0, earned: 0, paidInr: 0, redeemedPoints: 0 }); S[x.b].paidInr = x.paid; S[x.b].redeemedPoints = x.pts; });
   const dealers = Object.values(D).sort((a, b) => b.pointsEarned - a.pointsEarned);
-  return json({ month, totals: { ...T, activeDealers: dealers.length }, redemptionsByType: byType, gifts: Object.values(byGift), dealers });
+  return json({ period, date, dealer: dl, dealerName: dl && info[dl] ? info[dl].name : null,
+    totals: { ...T, activeDealers: dealers.length }, settlement, redemptionsByType: byType,
+    gifts: Object.values(byGift), series: Object.values(S).sort((a, b) => a.bucket.localeCompare(b.bucket)), dealers });
+}
+
+// ---------- Custom email (admin, CMS module) ----------
+// Needs secrets EMAIL_API_KEY (Resend) and EMAIL_FROM, e.g.  ConFixed <info@yourdomain.com>
+const esc = (v) => String(v).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+function emailHtml(msg) {
+  const body = msg.split(/\n{2,}/).map((p) => `<p style="margin:0 0 14px">${esc(p).replace(/\n/g, '<br>')}</p>`).join('');
+  return `<div style="font-family:Segoe UI,Arial,sans-serif;background:#f4f8f8;padding:20px"><div style="max-width:560px;margin:auto;background:#fff;border-radius:8px;overflow:hidden;border-top:4px solid #009999">
+<div style="padding:16px 22px;font:bold 20px Georgia,serif"><span style="background:#009999;color:#fff;padding:2px 8px">CON</span>Fixed</div>
+<div style="padding:6px 22px 18px;color:#222;line-height:1.6">${body}</div>
+<div style="padding:12px 22px;background:#111;color:#bbb;font-size:12px">ConFixed Buildochem &middot; Build Stronger, Finish Better</div></div></div>`;
+}
+async function adminEmailSend({ request, env }) {
+  if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
+  if (!env.EMAIL_API_KEY || !env.EMAIL_FROM) return json({ error: 'Email is not set up yet. Add the secrets EMAIL_API_KEY and EMAIL_FROM in Cloudflare.' }, 503);
+  const b = (await readJson(request, 60000)) || {};
+  const valid = /^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/;
+  const to = [...new Set((Array.isArray(b.to) ? b.to : String(b.to || '').split(/[\s,;]+/)).map((x) => String(x).trim()).filter(Boolean))];
+  const subject = clean(b.subject, 150), message = String(b.message || '').trim().slice(0, 5000);
+  if (!to.length || to.length > 50 || !to.every((x) => valid.test(x))) return json({ error: 'Enter 1 to 50 valid email addresses.' }, 400);
+  if (!subject || !message) return json({ error: 'Subject and message are required.' }, 400);
+  const replyTo = valid.test(String(b.replyTo || '')) ? b.replyTo : env.EMAIL_REPLY_TO;
+  let ok = false, detail = '';
+  try {
+    const res = await fetch('https://api.resend.com/emails', {
+      method: 'POST', headers: { Authorization: `Bearer ${env.EMAIL_API_KEY}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ from: env.EMAIL_FROM, to, subject, html: emailHtml(message), text: message, ...(replyTo ? { reply_to: replyTo } : {}) }) });
+    const data = await res.json().catch(() => ({}));
+    ok = res.ok && !!data.id; detail = ok ? data.id : String(data.message || 'HTTP ' + res.status).slice(0, 200);
+  } catch (e) { detail = 'Could not reach the email service.'; }
+  await env.DB.prepare('INSERT INTO email_log (recipients, subject, status, detail, created_at) VALUES (?, ?, ?, ?, ?)')
+    .bind(to.join(', ').slice(0, 500), subject, ok ? 'sent' : 'failed', detail, Date.now()).run();
+  return ok ? json({ success: true, sent: to.length }) : json({ error: 'Email was not sent: ' + detail }, 502);
+}
+async function adminEmailLog({ request, env }) {
+  if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
+  return json({ emails: (await env.DB.prepare('SELECT recipients, subject, status, detail, created_at FROM email_log ORDER BY id DESC LIMIT 50').all()).results });
 }
 
 // POST /api/admin/coupons/generate { sku, quantity (1-500), batch } -> codes are shown ONCE
@@ -921,7 +1009,7 @@ async function adminClaimAct({ request, env }) {
   return json({ error: 'action must be fulfil or reject.' }, 400);
 }
 
-const REWARD_HANDLERS = new Set([handleCatalog, handleImage, adminSeed, adminUploadImage, adminReport, handleClaim, adminClaimsList, adminClaimAct, handleScan, handleSummary, handleRedeem, adminProductsList, adminProductSave,
+const REWARD_HANDLERS = new Set([adminList, adminOverview, adminBatches, adminEmailSend, adminEmailLog, handleCatalog, handleImage, adminSeed, adminUploadImage, adminReport, handleClaim, adminClaimsList, adminClaimAct, handleScan, handleSummary, handleRedeem, adminProductsList, adminProductSave,
   adminGenerate, adminRedemptionsList, adminRedemptionAct, adminMilestonesList, adminMilestoneSave]);
 
 // ---------- Router ----------
@@ -942,6 +1030,7 @@ async function handlePing({ env }) {
     tables,
     otpSecret: !!env.OTP_SECRET,
     adminToken: !!env.ADMIN_TOKEN,
+    email: !!(env.EMAIL_API_KEY && env.EMAIL_FROM),
     milestoneClaim: true, // present only in versions that have the milestone-claim route
     milestoneClaimDeducts: claimDeducts(env),
     otpRequired: env.OTP_REQUIRED !== 'false',
@@ -967,6 +1056,10 @@ const ROUTES = {
   'POST /api/admin/claims': adminClaimAct,
   'GET /api/admin/products': adminProductsList,
   'POST /api/admin/products': adminProductSave,
+  'GET /api/admin/overview': adminOverview,
+  'GET /api/admin/batches': adminBatches,
+  'POST /api/admin/email/send': adminEmailSend,
+  'GET /api/admin/email/log': adminEmailLog,
   'POST /api/admin/products/seed': adminSeed,
   'POST /api/admin/upload-image': adminUploadImage,
   'GET /api/admin/report': adminReport,
