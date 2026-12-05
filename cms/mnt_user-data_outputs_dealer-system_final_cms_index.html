@@ -2,9 +2,11 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
+<link rel="icon" type="image/png" href="/1796315458319.png">
+<link rel="apple-touch-icon" href="/1796315458319.png">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="robots" content="noindex, nofollow">
-<title>Website Content | ConFixed (v3)</title>
+<title>Website Content | ConFixed (v4)</title>
 <style>
 :root{--teal:#009999;--teal-d:#007777;--black:#111;--bg:#f4f8f8;--red:#c0392b;--line:#e3eaea;--gray:#555}
 *{box-sizing:border-box;margin:0;padding:0}
@@ -135,7 +137,7 @@ window.P = (function () {
     v.appendChild(P.cards([['Products', P.n(ps.length)], ['Shown on website', P.n(ps.filter(function (p) { return p.published; }).length)],
       ['Hidden', P.n(ps.filter(function (p) { return !p.published; }).length)], ['Without photo', P.n(ps.filter(function (p) { return !p.image_id; }).length), true], ['Emails sent (recent)', P.n(sent)]]));
     var b = P.box('Quick actions');
-    [['Add a product', '#products'], ['Send an email', '#email']].forEach(function (x) { var a = el('a', 'b', x[0]); a.href = x[1]; a.style.marginRight = '.5rem'; b.appendChild(a); });
+    [['Edit landing page', '#landing'], ['Add a product', '#products'], ['Send an email', '#email']].forEach(function (x) { var a = el('a', 'b', x[0]); a.href = x[1]; a.style.marginRight = '.5rem'; b.appendChild(a); });
     var s = el('a', 'b ghost', 'View website products page'); s.href = '../products.html'; s.target = '_blank'; b.appendChild(s);
     b.appendChild(el('p', 'note', 'Changes you save here appear on the website within about a minute. No GitHub or Cloudflare steps are needed.'));
     v.appendChild(b);
@@ -239,8 +241,93 @@ window.P = (function () {
     hist();
   }
 
+
+  // ---------- Landing page editor ----------
+  var BANNER_DEFAULT = '/file_00000000539881f886a1dc386d8bd497.png';
+  function shrinkTo(file, max) { // resize in the browser so uploads stay small
+    return new Promise(function (res, rej) {
+      var img = new Image(), u = URL.createObjectURL(file);
+      img.onload = function () {
+        var s = Math.min(1, max / Math.max(img.width, img.height)), d;
+        for (var k = 0; k < 6; k++) {
+          var c = document.createElement('canvas'); c.width = Math.round(img.width * s); c.height = Math.round(img.height * s);
+          var x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(img, 0, 0, c.width, c.height);
+          d = c.toDataURL('image/jpeg', .85); if (d.length <= 520000) break; d = c.toDataURL('image/jpeg', .6); if (d.length <= 520000) break; s *= .8;
+        }
+        URL.revokeObjectURL(u); res(d);
+      };
+      img.onerror = function () { rej(new Error('bad image')); }; img.src = u;
+    });
+  }
+  function landing(v) {
+    var C = null;
+    function ensure(c) { c.announce = c.announce || {}; c.hero = c.hero || {}; c.banner = c.banner || { show: true, imageId: null }; c.solutions = c.solutions || []; c.why = c.why || []; c.cta = c.cta || {}; return c; }
+    function field(parent, label, obj, key, multi) {
+      var d = el('div'); d.appendChild(el('label', '', label)); var i = el(multi ? 'textarea' : 'input'); i.value = obj[key] || '';
+      if (multi) i.style.minHeight = '70px'; i.oninput = function () { obj[key] = i.value; }; d.appendChild(i); parent.appendChild(d);
+    }
+    function check(parent, label, obj, key) {
+      var l = el('label'), i = el('input'); i.type = 'checkbox'; i.style.cssText = 'width:auto;margin-right:.5rem'; i.checked = obj[key] !== false && !!obj[key];
+      i.onchange = function () { obj[key] = i.checked; }; l.appendChild(i); l.appendChild(document.createTextNode(label)); parent.appendChild(l);
+    }
+    function listBox(heading, titleKey, items, fields, noun) {
+      var b = P.box(heading); field(b, 'Section title', C, titleKey); var l = el('div'); b.appendChild(l);
+      function draw() {
+        l.innerHTML = '';
+        items.forEach(function (it, i) {
+          var row = el('div', 'row'); row.style.display = 'block'; row.appendChild(el('b', '', noun + ' ' + (i + 1)));
+          fields.forEach(function (f) { field(row, f[1], it, f[0], f[2]); });
+          var a = el('div'); a.style.marginTop = '.4rem';
+          [['\u2191', -1], ['\u2193', 1]].forEach(function (d) { var bt = el('button', 'b ghost sm', d[0]); bt.onclick = function () { var j = i + d[1]; if (j < 0 || j >= items.length) return; var t = items[i]; items[i] = items[j]; items[j] = t; draw(); }; a.appendChild(bt); });
+          var rm = el('button', 'b bad sm', 'Remove'); rm.onclick = function () { items.splice(i, 1); draw(); }; a.appendChild(rm); row.appendChild(a); l.appendChild(row);
+        });
+        if (!items.length) l.appendChild(el('p', 'note', 'No items. This section will be hidden on the website.'));
+      }
+      var add = el('button', 'b dark', '+ Add ' + noun.toLowerCase()); add.style.marginTop = '.6rem';
+      add.onclick = function () { if (items.length < 8) { items.push({}); draw(); } else P.say('Maximum 8 items.', false); };
+      b.appendChild(add); draw(); return b;
+    }
+    async function save() {
+      var r = await P.api('POST', '/api/admin/site', { content: C });
+      if (r.ok) { C = ensure(r.data.content); P.say('Saved. Visitors see it within about a minute.', true); } else P.say(r.data.error || 'Save failed', false);
+    }
+    function actions() {
+      var bar = el('div', 'bar'), sv = el('button', 'b', 'Save changes'); sv.onclick = save;
+      var pv = el('a', 'b ghost', 'Preview website'); pv.href = '../'; pv.target = '_blank';
+      var rs = el('button', 'b bad', 'Restore original content');
+      rs.onclick = async function () { if (!confirm('Replace everything with the original landing page content?')) return; var r = await P.api('POST', '/api/admin/site/reset', {}); r.ok ? (P.say('Original content restored.', true), load()) : P.say(r.data.error || 'Failed', false); };
+      var d = el('div'); d.appendChild(sv); d.appendChild(pv); d.appendChild(rs); bar.appendChild(d); return bar;
+    }
+    function draw(meta) {
+      v.innerHTML = '';
+      v.appendChild(el('div', 'warnbox', meta.isDefault ? 'You are viewing the original content. Edit and press Save to publish your version.' : 'Your saved content is live on the website.'));
+      v.appendChild(actions());
+      var a = P.box('Announcement bar (thin strip at the top)'); check(a, 'Show announcement', C.announce, 'show'); field(a, 'Text', C.announce, 'text'); v.appendChild(a);
+      var b = P.box('Top banner image'); check(b, 'Show banner', C.banner, 'show');
+      var prev = el('img'); prev.style.cssText = 'max-width:100%;max-height:150px;border-radius:8px;display:block;margin:.5rem 0';
+      prev.src = C.banner.imageId ? '/api/image?id=' + C.banner.imageId : BANNER_DEFAULT; b.appendChild(prev);
+      var fb = el('input'); fb.type = 'file'; fb.accept = 'image/jpeg,image/png,image/webp';
+      fb.onchange = async function () {
+        var f = fb.files[0]; if (!f) return;
+        try { var d = await shrinkTo(f, 1600), r = await P.api('POST', '/api/admin/upload-image', { dataUrl: d }); if (!r.ok) return P.say(r.data.error || 'Upload failed', false); C.banner.imageId = r.data.id; prev.src = d; P.say('Banner ready. Click Save changes.', true); }
+        catch (e) { P.say('Could not read that image.', false); }
+      };
+      b.appendChild(fb); var ub = el('button', 'b ghost sm', 'Use the original banner'); ub.onclick = function () { C.banner.imageId = null; prev.src = BANNER_DEFAULT; fb.value = ''; }; b.appendChild(ub);
+      b.appendChild(el('p', 'note', 'Wide images work best (about 1600 \u00D7 500). Large photos are shrunk automatically.')); v.appendChild(b);
+      var h = P.box('Main section (headline)');
+      [['badge', 'Small badge text'], ['title', 'Headline'], ['text', 'Description', true], ['btn1Text', 'Button 1 text'], ['btn1Link', 'Button 1 link (e.g. products.html)'], ['btn2Text', 'Button 2 text'], ['btn2Link', 'Button 2 link (e.g. https://wa.me/91...)']].forEach(function (f) { field(h, f[1], C.hero, f[0], f[2]); }); v.appendChild(h);
+      v.appendChild(listBox('Solutions section', 'solutionsTitle', C.solutions, [['icon', 'Icon (an emoji, e.g. \uD83D\uDCA7)'], ['title', 'Title'], ['text', 'Description', true]], 'Card'));
+      v.appendChild(listBox('"Why choose us" section', 'whyTitle', C.why, [['title', 'Title'], ['text', 'Description', true]], 'Point'));
+      var c = P.box('Dealer call-to-action (dark strip)');
+      [['title', 'Heading'], ['text', 'Text'], ['btnText', 'Button text'], ['btnLink', 'Button link']].forEach(function (f) { field(c, f[1], C.cta, f[0]); }); v.appendChild(c);
+      v.appendChild(actions());
+    }
+    async function load() { var r = await P.api('GET', '/api/admin/site'); if (!r.ok) { v.appendChild(el('p', '', r.data.error || 'Could not load.')); return; } C = ensure(r.data.content || {}); draw(r.data); }
+    load();
+  }
+
   P.init({ key: 'cf_cms', title: 'Website Content', verify: '/api/admin/products',
-    tabs: [{ id: 'overview', label: 'Overview', render: overview }, { id: 'products', label: 'Products', render: products }, { id: 'email', label: 'Email', render: email }] });
+    tabs: [{ id: 'overview', label: 'Overview', render: overview }, { id: 'landing', label: 'Landing Page', render: landing }, { id: 'products', label: 'Products', render: products }, { id: 'email', label: 'Email', render: email }] });
 })();
 </script>
 </body>
