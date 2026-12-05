@@ -107,7 +107,7 @@ function isAdmin(request, env) {
   if (!h.startsWith('Bearer ')) return false;
   const t = h.slice(7);
   const path = new URL(request.url).pathname.replace(/\/+$/, '');
-  const cms = /^\/api\/admin\/(products|upload-image|email)/.test(path);           // website-content endpoints
+  const cms = /^\/api\/admin\/(products|upload-image|email|site)/.test(path);           // website-content endpoints
   const readProducts = request.method === 'GET' && path === '/api/admin/products'; // loyalty may read the product list
   const ok = (v) => !!v && safeEqual(t, v);
   return ok(env.ADMIN_TOKEN) || (cms && ok(env.CMS_ADMIN_TOKEN)) || ((!cms || readProducts) && ok(env.LOYALTY_ADMIN_TOKEN));
@@ -452,6 +452,7 @@ async function ensureRewards(env) {
     `CREATE TABLE IF NOT EXISTS scan_limits (dealer_id TEXT PRIMARY KEY, fails INTEGER NOT NULL, window_start INTEGER NOT NULL, locked_until INTEGER NOT NULL DEFAULT 0)`,
     `CREATE TABLE IF NOT EXISTS app_meta (k TEXT PRIMARY KEY, v TEXT)`,
     `CREATE TABLE IF NOT EXISTS email_log (id INTEGER PRIMARY KEY AUTOINCREMENT, recipients TEXT NOT NULL, subject TEXT NOT NULL, status TEXT NOT NULL, detail TEXT, created_at INTEGER NOT NULL)`,
+    `CREATE TABLE IF NOT EXISTS site_content (k TEXT PRIMARY KEY, v TEXT NOT NULL, updated_at INTEGER NOT NULL)`,
     `CREATE TABLE IF NOT EXISTS product_images (id TEXT PRIMARY KEY, mime TEXT NOT NULL, data TEXT NOT NULL, created_at INTEGER NOT NULL)`,
   ];
   await env.DB.batch(T.map((q) => env.DB.prepare(q)));
@@ -1009,8 +1010,127 @@ async function adminClaimAct({ request, env }) {
   return json({ error: 'action must be fulfil or reject.' }, 400);
 }
 
-const REWARD_HANDLERS = new Set([adminList, adminOverview, adminBatches, adminEmailSend, adminEmailLog, handleCatalog, handleImage, adminSeed, adminUploadImage, adminReport, handleClaim, adminClaimsList, adminClaimAct, handleScan, handleSummary, handleRedeem, adminProductsList, adminProductSave,
+const REWARD_HANDLERS = new Set([handleSite, adminSiteGet, adminSiteSave, adminSiteReset, adminList, adminOverview, adminBatches, adminEmailSend, adminEmailLog, handleCatalog, handleImage, adminSeed, adminUploadImage, adminReport, handleClaim, adminClaimsList, adminClaimAct, handleScan, handleSummary, handleRedeem, adminProductsList, adminProductSave,
   adminGenerate, adminRedemptionsList, adminRedemptionAct, adminMilestonesList, adminMilestoneSave]);
+
+// ---------- Landing page content (editable from the CMS module) ----------
+const DEFAULT_HOME = {
+ "announce": {
+  "show": false,
+  "text": ""
+ },
+ "hero": {
+  "badge": "Build Stronger • Finish Better",
+  "title": "Construction Chemicals You Can Trust",
+  "text": "ConFixed, managed by ConFixed Buildochem, offers high-quality construction chemicals for the diverse needs of the building and construction industry.",
+  "btn1Text": "Explore Products",
+  "btn1Link": "products.html",
+  "btn2Text": "Chat on WhatsApp",
+  "btn2Link": "https://wa.me/918001513568"
+ },
+ "banner": {
+  "show": true,
+  "imageId": null
+ },
+ "solutionsTitle": "Our Solutions",
+ "solutions": [
+  {
+   "icon": "🧱",
+   "title": "Wall Care and Paint",
+   "text": "Putty and cement paint for smooth, durable wall finishes."
+  },
+  {
+   "icon": "🔲",
+   "title": "Tile & Stone Fixing",
+   "text": "Adhesives and grouts for strong, long-lasting installations."
+  },
+  {
+   "icon": "💧",
+   "title": "Waterproofing",
+   "text": "Protection for roofs, walls and damp-prone areas."
+  },
+  {
+   "icon": "✨",
+   "title": "Tile and Stone Care",
+   "text": "Cleaning and care products that keep surfaces looking new."
+  },
+  {
+   "icon": "🛠️",
+   "title": "Tools and Accessories",
+   "text": "Trowels, spacers, leveling clips and more for clean workmanship."
+  }
+ ],
+ "whyTitle": "Why Choose ConFixed?",
+ "why": [
+  {
+   "title": "Quality",
+   "text": "High-quality products meeting industry standards."
+  },
+  {
+   "title": "Innovation",
+   "text": "Innovative solutions for complex construction challenges."
+  },
+  {
+   "title": "Support",
+   "text": "Exceptional customer service and technical support."
+  },
+  {
+   "title": "Durability",
+   "text": "Commitment to long-lasting performance."
+  }
+ ],
+ "cta": {
+  "title": "Become a ConFixed Dealer",
+  "text": "Grow your business with a trusted construction chemical brand.",
+  "btnText": "Dealer Portal",
+  "btnLink": "dealer-login.html"
+ }
+};
+function cleanHome(b) {
+  const D = DEFAULT_HOME, t = (v, n) => String(v ?? '').trim().slice(0, n);
+  const link = (v, d) => { v = t(v, 300); if (/^(https?:\/\/|mailto:|tel:)/i.test(v)) return v; return v && !v.includes(':') ? v : d; };
+  const list = (a, keys, max) => (Array.isArray(a) ? a : []).slice(0, max)
+    .map((x) => Object.fromEntries(Object.entries(keys).map(([k, n]) => [k, t(x && x[k], n)]))).filter((x) => x.title);
+  const h = b.hero || {}, c = b.cta || {}, an = b.announce || {}, ban = b.banner || {};
+  return {
+    announce: { show: !!an.show && !!t(an.text, 200), text: t(an.text, 200) },
+    hero: { badge: t(h.badge, 60) || D.hero.badge, title: t(h.title, 120) || D.hero.title, text: t(h.text, 500) || D.hero.text,
+      btn1Text: t(h.btn1Text, 40) || D.hero.btn1Text, btn1Link: link(h.btn1Link, D.hero.btn1Link),
+      btn2Text: t(h.btn2Text, 40) || D.hero.btn2Text, btn2Link: link(h.btn2Link, D.hero.btn2Link) },
+    banner: { show: ban.show !== false, imageId: /^[a-f0-9]{24}$/.test(String(ban.imageId || '')) ? ban.imageId : null },
+    solutionsTitle: t(b.solutionsTitle, 80) || D.solutionsTitle, solutions: list(b.solutions, { icon: 8, title: 60, text: 200 }, 8),
+    whyTitle: t(b.whyTitle, 80) || D.whyTitle, why: list(b.why, { title: 60, text: 200 }, 8),
+    cta: { title: t(c.title, 100) || D.cta.title, text: t(c.text, 300) || D.cta.text, btnText: t(c.btnText, 40) || D.cta.btnText, btnLink: link(c.btnLink, D.cta.btnLink) },
+  };
+}
+// GET /api/site  (public; the landing page uses it)
+async function handleSite({ env }) {
+  const r = await env.DB.prepare("SELECT v FROM site_content WHERE k = 'home'").first();
+  let content = null; try { content = r ? JSON.parse(r.v) : null; } catch (e) { /* ignore */ }
+  return json({ content }, 200, { 'Cache-Control': 'public, max-age=60' });
+}
+// GET /api/admin/site
+async function adminSiteGet({ request, env }) {
+  if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
+  const r = await env.DB.prepare("SELECT v, updated_at FROM site_content WHERE k = 'home'").first();
+  let content = null; try { content = r ? JSON.parse(r.v) : null; } catch (e) { /* ignore */ }
+  return json({ content: content || DEFAULT_HOME, isDefault: !content, updatedAt: r ? r.updated_at : null });
+}
+// POST /api/admin/site { content }   |   POST /api/admin/site/reset
+async function adminSiteSave({ request, env }) {
+  if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
+  const b = await readJson(request, 40000);
+  if (!b || typeof b.content !== 'object' || !b.content) return json({ error: 'Nothing to save.' }, 400);
+  const c = cleanHome(b.content);
+  await env.DB.prepare("INSERT INTO site_content (k, v, updated_at) VALUES ('home', ?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v, updated_at = excluded.updated_at")
+    .bind(JSON.stringify(c), Date.now()).run();
+  return json({ success: true, content: c });
+}
+async function adminSiteReset({ request, env }) {
+  if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
+  await env.DB.prepare("DELETE FROM site_content WHERE k = 'home'").run();
+  return json({ success: true, content: DEFAULT_HOME });
+}
 
 // ---------- Router ----------
 async function handlePing({ env }) {
@@ -1056,6 +1176,10 @@ const ROUTES = {
   'POST /api/admin/claims': adminClaimAct,
   'GET /api/admin/products': adminProductsList,
   'POST /api/admin/products': adminProductSave,
+  'GET /api/site': handleSite,
+  'GET /api/admin/site': adminSiteGet,
+  'POST /api/admin/site': adminSiteSave,
+  'POST /api/admin/site/reset': adminSiteReset,
   'GET /api/admin/overview': adminOverview,
   'GET /api/admin/batches': adminBatches,
   'POST /api/admin/email/send': adminEmailSend,
