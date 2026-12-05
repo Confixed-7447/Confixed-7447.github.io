@@ -5,8 +5,85 @@
 <link rel="icon" type="image/png" href="/1796315458319.png">
 <link rel="apple-touch-icon" href="/1796315458319.png">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Home | ConFixed - Build Stronger, Finish Better</title>
-<link rel="stylesheet" href="style.css">
+<meta name="description" content="ConFixed construction chemicals: wall putty, tile adhesives, waterproofing, tile care and tools. Build Stronger, Finish Better.">
+<title>ConFixed | Build Stronger, Finish Better</title>
+<style>
+:root{--teal:#009999;--teal-d:#007777;--black:#111;--bg:#f4f8f8;--gray:#444;--line:#e3eaea}
+*{box-sizing:border-box;margin:0;padding:0;scroll-behavior:smooth}
+body{font-family:'Segoe UI',Tahoma,Verdana,sans-serif;line-height:1.6;color:var(--black);background:var(--bg)}
+a{color:inherit}
+header{background:#fff;padding:.7rem 1.5rem;display:flex;justify-content:space-between;align-items:center;border-bottom:4px solid var(--teal);box-shadow:0 2px 10px rgba(0,0,0,.08);position:sticky;top:0;z-index:100}
+.logo{display:flex;align-items:center;text-decoration:none}
+.logo img{height:50px;width:auto;display:block}
+.logo-text{font:bold 1.7rem Georgia,serif;display:none}
+.logo-text b{background:var(--teal);color:#fff;padding:2px 8px;margin-right:3px}
+.logo.noimg img{display:none}.logo.noimg .logo-text{display:block}
+nav{display:flex;gap:1.4rem;align-items:center}
+nav a{text-decoration:none;font-weight:700;font-size:.95rem;padding:.3rem 0;border-bottom:3px solid transparent;transition:.2s}
+nav a:hover,nav a.active{color:var(--teal);border-color:var(--teal)}
+nav a.dealer{background:var(--black);color:#fff;padding:.45rem 1rem;border-radius:5px;border:0}
+nav a.dealer:hover,nav a.dealer.active{background:var(--teal);color:#fff}
+.menu-btn{display:none;background:var(--bg);border:1px solid #ddd;font-size:1.5rem;padding:.2rem .75rem;border-radius:6px;cursor:pointer;font-weight:bold}
+@media(max-width:800px){.menu-btn{display:block}.logo img{height:42px}
+nav{display:none;flex-direction:column;align-items:stretch;gap:0;position:absolute;top:100%;right:1rem;width:220px;background:#fff;border-top:3px solid var(--teal);border-radius:8px;box-shadow:0 8px 25px rgba(0,0,0,.18)}
+nav.open{display:flex}nav a{padding:.85rem 1.2rem;border-bottom:1px solid #eee}nav a.dealer{margin:.6rem;text-align:center}}
+.wrap{max-width:1100px;margin:0 auto;padding:3rem 1.2rem}
+.title{text-align:center;font-size:1.9rem;font-weight:800;margin-bottom:2.2rem}
+.title span{color:var(--teal)}
+.title::after{content:'';display:block;width:65px;height:4px;background:var(--teal);margin:.5rem auto 0}
+.banner{background:var(--black);line-height:0}
+.banner img{width:100%;height:auto;max-width:1600px;display:block;margin:0 auto}
+.hero{background:linear-gradient(135deg,var(--black),#1c2828 60%,var(--teal-d));color:#fff;text-align:center;padding:4.5rem 1.5rem}
+.page-hero{padding:3rem 1.5rem}.page-hero h1{font-size:2rem}
+.badge{display:inline-block;background:var(--teal);padding:.3rem .9rem;font-size:.85rem;font-weight:700;letter-spacing:1.5px;border-radius:4px;margin-bottom:1rem;text-transform:uppercase}
+.hero h1{font-size:2.4rem;margin-bottom:1rem}
+.hero p{max-width:720px;margin:0 auto 1.8rem;color:#e2e8e8}
+.page-hero p{margin-bottom:0}
+.btn{display:inline-block;background:var(--teal);color:#fff;padding:.8rem 1.7rem;text-decoration:none;border:0;border-radius:5px;font-weight:700;font-size:1rem;margin:.3rem;cursor:pointer;transition:.2s}
+.btn:hover{background:var(--teal-d)}.btn.wa{background:#25D366}.btn.wa:hover{background:#1ebe5d}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:1.4rem}
+.card{background:#fff;padding:1.6rem;border-radius:8px;box-shadow:0 4px 12px rgba(0,0,0,.05);border-top:4px solid var(--teal);transition:.2s}
+.card:hover{transform:translateY(-4px);box-shadow:0 8px 20px rgba(0,153,153,.14)}
+.card h3{margin-bottom:.5rem;font-size:1.15rem}.card p{color:var(--gray);font-size:.95rem}
+.icon{font-size:2rem;margin-bottom:.5rem}
+.band{background:var(--black);color:#fff;text-align:center;padding:3rem 1.2rem}
+.band h2{margin-bottom:.6rem}.band p{color:#ccc;margin-bottom:1.2rem}
+.filters{display:flex;flex-wrap:wrap;gap:.6rem;justify-content:center;margin-bottom:2rem}
+.filters button{background:#fff;border:2px solid var(--teal);color:var(--teal);padding:.45rem 1.1rem;border-radius:30px;font-weight:700;cursor:pointer;transition:.2s}
+.filters button.on,.filters button:hover{background:var(--teal);color:#fff}
+.tag{display:inline-block;background:var(--bg);color:var(--teal-d);font-size:.75rem;font-weight:700;padding:.15rem .6rem;border-radius:20px;margin-bottom:.6rem}
+.card a.enq{display:inline-block;margin-top:.8rem;color:var(--teal);font-weight:700;text-decoration:none}
+.card a.enq:hover{text-decoration:underline}
+.about{background:#fff;padding:2rem;border-radius:8px;border-left:5px solid var(--black);box-shadow:0 4px 12px rgba(0,0,0,.05);color:var(--gray);margin-bottom:2rem}
+.about p+p{margin-top:1rem}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:1.5rem}
+@media(max-width:800px){.two{grid-template-columns:1fr}}
+.box{background:#fff;padding:2rem;border-radius:8px;box-shadow:0 4px 12px rgba(0,0,0,.05);border-top:4px solid var(--black)}
+.box h3{margin-bottom:1rem}
+label{display:block;font-weight:700;font-size:.9rem;margin:.8rem 0 .25rem}
+input,textarea{width:100%;padding:.7rem;border:1px solid #ccd6d6;border-radius:6px;font:inherit}
+input:focus,textarea:focus{outline:2px solid var(--teal);border-color:var(--teal)}
+.box .btn{width:100%;margin:1.2rem 0 0;text-align:center}
+.info p{margin:.7rem 0}.info a{color:var(--teal);font-weight:700;text-decoration:none}.info a:hover{text-decoration:underline}
+.note{margin-top:1rem;padding:.8rem 1rem;border-radius:6px;background:#fff7e0;border-left:4px solid #e0a800;font-size:.9rem;display:none}
+.login-wrap{max-width:900px}
+.perks{list-style:none}.perks li{padding:.5rem 0;border-bottom:1px dashed var(--line);font-weight:600}
+.perks li::before{content:'✔';color:var(--teal);margin-right:.6rem}
+footer{background:var(--black);color:#ccc;padding:2.2rem 1.2rem 1.4rem;border-top:4px solid var(--teal);font-size:.9rem}
+.foot{max-width:1100px;margin:0 auto;display:flex;flex-wrap:wrap;gap:2rem;justify-content:space-between}
+.foot h4{color:#fff;margin-bottom:.5rem}.foot a{display:block;color:#ccc;text-decoration:none;margin:.25rem 0}.foot a:hover{color:var(--teal)}
+.copy{text-align:center;margin-top:1.5rem;padding-top:1rem;border-top:1px solid #333}
+
+nav a.emp{border:2px solid var(--black);padding:.3rem .9rem;border-radius:5px}
+nav a.emp:hover,nav a.emp.active{background:var(--teal);border-color:var(--teal);color:#fff}
+.tm{font-size:.6rem;font-weight:700;margin-left:3px;align-self:flex-start;margin-top:4px;color:var(--black);letter-spacing:.5px}
+select{width:100%;padding:.7rem;border:1px solid #ccd6d6;border-radius:6px;font:inherit;background:#fff}
+select:focus{outline:2px solid var(--teal);border-color:var(--teal)}
+nav{gap:1rem}nav a{font-size:.9rem}
+@media(max-width:1100px) and (min-width:801px){nav{gap:.7rem}nav a{font-size:.82rem}.logo img{height:44px}nav a.emp,nav a.dealer{padding:.3rem .6rem}}
+@media(max-width:800px){nav a.emp{margin:.6rem .6rem 0;text-align:center}}
+.announce{background:#009999;color:#fff;text-align:center;padding:.5rem 1rem;font-weight:700;font-size:.92rem}
+</style>
 </head>
 <body>
 <header>
@@ -26,36 +103,24 @@
     <a href="dealer-login.html" class="dealer">Dealer Login</a>
   </nav>
 </header>
-
-<div class="banner" id="banner"><img src="file_00000000539881f886a1dc386d8bd497.png" alt="ConFixed banner" onerror="document.getElementById('banner').style.display='none'"></div>
+<div class="announce" id="announce" style="display:none"></div>
+<div class="banner" id="banner"><img id="bannerImg" src="file_00000000539881f886a1dc386d8bd497.png" alt="ConFixed banner" onerror="document.getElementById('banner').style.display='none'"></div>
 <div class="hero">
-  <div class="badge">Build Stronger • Finish Better</div>
-  <h1>Construction Chemicals You Can Trust</h1>
-  <p>ConFixed, managed by ConFixed Buildochem, offers high-quality construction chemicals for the diverse needs of the building and construction industry.</p>
-  <a href="products.html" class="btn">Explore Products</a>
-  <a href="https://wa.me/918001513568" target="_blank" rel="noopener" class="btn wa">Chat on WhatsApp</a>
+  <div class="badge" id="heroBadge">Build Stronger • Finish Better</div>
+  <h1 id="heroTitle">Construction Chemicals You Can Trust</h1>
+  <p id="heroText">ConFixed, managed by ConFixed Buildochem, offers high-quality construction chemicals for the diverse needs of the building and construction industry.</p>
+  <a id="heroBtn1" href="products.html" class="btn">Explore Products</a>
+  <a id="heroBtn2" href="https://wa.me/918001513568" target="_blank" rel="noopener" class="btn wa">Chat on WhatsApp</a>
 </div>
-<div class="wrap">
-  <h2 class="title">Our <span>Solutions</span></h2>
-  <div class="grid">
-    <div class="card"><div class="icon">🧱</div><h3>Wall Care and Paint</h3><p>Putty and cement paint for smooth, durable wall finishes.</p></div>
-    <div class="card"><div class="icon">🔲</div><h3>Tile &amp; Stone Fixing</h3><p>Adhesives and grouts for strong, long-lasting installations.</p></div>
-    <div class="card"><div class="icon">💧</div><h3>Waterproofing</h3><p>Protection for roofs, walls and damp-prone areas.</p></div>
-    <div class="card"><div class="icon">✨</div><h3>Tile and Stone Care</h3><p>Cleaning and care products that keep surfaces looking new.</p></div>
-    <div class="card"><div class="icon">🛠️</div><h3>Tools and Accessories</h3><p>Trowels, spacers, leveling clips and more for clean workmanship.</p></div>
-  </div>
+<div class="wrap" id="solSection">
+  <h2 class="title" id="solTitle">Our <span>Solutions</span></h2>
+  <div class="grid" id="solGrid"><div class="card"><div class="icon">🧱</div><h3>Wall Care and Paint</h3><p>Putty and cement paint for smooth, durable wall finishes.</p></div><div class="card"><div class="icon">🔲</div><h3>Tile &amp; Stone Fixing</h3><p>Adhesives and grouts for strong, long-lasting installations.</p></div><div class="card"><div class="icon">💧</div><h3>Waterproofing</h3><p>Protection for roofs, walls and damp-prone areas.</p></div><div class="card"><div class="icon">✨</div><h3>Tile and Stone Care</h3><p>Cleaning and care products that keep surfaces looking new.</p></div><div class="card"><div class="icon">🛠️</div><h3>Tools and Accessories</h3><p>Trowels, spacers, leveling clips and more for clean workmanship.</p></div></div>
 </div>
-<div class="wrap" style="padding-top:0">
-  <h2 class="title">Why Choose <span>ConFixed?</span></h2>
-  <div class="grid">
-    <div class="card"><h3>✔ Quality</h3><p>High-quality products meeting industry standards.</p></div>
-    <div class="card"><h3>✔ Innovation</h3><p>Innovative solutions for complex construction challenges.</p></div>
-    <div class="card"><h3>✔ Support</h3><p>Exceptional customer service and technical support.</p></div>
-    <div class="card"><h3>✔ Durability</h3><p>Commitment to long-lasting performance.</p></div>
-  </div>
+<div class="wrap" id="whySection" style="padding-top:0">
+  <h2 class="title" id="whyTitle">Why Choose <span>ConFixed?</span></h2>
+  <div class="grid" id="whyGrid"><div class="card"><h3>✔ Quality</h3><p>High-quality products meeting industry standards.</p></div><div class="card"><h3>✔ Innovation</h3><p>Innovative solutions for complex construction challenges.</p></div><div class="card"><h3>✔ Support</h3><p>Exceptional customer service and technical support.</p></div><div class="card"><h3>✔ Durability</h3><p>Commitment to long-lasting performance.</p></div></div>
 </div>
-<div class="band"><h2>Become a ConFixed Dealer</h2><p>Grow your business with a trusted construction chemical brand.</p><a href="dealer-login.html" class="btn">Dealer Portal</a></div>
-
+<div class="band"><h2 id="ctaTitle">Become a ConFixed Dealer</h2><p id="ctaText">Grow your business with a trusted construction chemical brand.</p><a id="ctaBtn" href="dealer-login.html" class="btn">Dealer Portal</a></div>
 <footer>
   <div class="foot">
     <div><h4>ConFixed</h4><p>Build Stronger, Finish Better</p></div>
@@ -64,6 +129,46 @@
   </div>
   <div class="copy">&copy; 2026 <strong>ConFixed Buildochem</strong>. All rights reserved.</div>
 </footer>
-<script src="script.js"></script>
+<script>
+(function () {
+  var $ = function (i) { return document.getElementById(i); };
+  var mb = $('menuBtn'), nav = $('nav'); if (mb) mb.onclick = function () { nav.classList.toggle('open'); };
+
+  // ---- content from the admin panel (falls back to the built-in text above if anything fails) ----
+  function link(u) { u = String(u || '').trim(); if (/^(https?:\/\/|mailto:|tel:)/i.test(u)) return u; return u.indexOf(':') > -1 ? '#' : (u || '#'); }
+  function txt(id, t) { var e = $(id); if (e && t) e.textContent = t; }
+  function title(id, t) {
+    var e = $(id); if (!e || !t) return; e.textContent = '';
+    var p = String(t).trim().split(' '), last = p.pop(), s = document.createElement('span'); s.textContent = last;
+    if (p.length) e.appendChild(document.createTextNode(p.join(' ') + ' ')); e.appendChild(s);
+  }
+  function btn(id, t, u) {
+    var e = $(id); if (!e) return; if (t) e.textContent = t; var h = link(u); e.href = h;
+    if (/^https?:\/\//i.test(h) && h.indexOf(location.origin) !== 0) { e.target = '_blank'; e.rel = 'noopener'; } else e.removeAttribute('target');
+  }
+  function cards(gridId, secId, items, icons) {
+    var g = $(gridId), s = $(secId); if (!g) return; g.textContent = '';
+    if (!items || !items.length) { if (s) s.style.display = 'none'; return; }
+    if (s) s.style.display = '';
+    items.forEach(function (it) {
+      var c = document.createElement('div'); c.className = 'card';
+      if (icons && it.icon) { var i = document.createElement('div'); i.className = 'icon'; i.textContent = it.icon; c.appendChild(i); }
+      var h = document.createElement('h3'); h.textContent = (icons ? '' : '\u2714 ') + it.title; c.appendChild(h);
+      var p = document.createElement('p'); p.textContent = it.text || ''; c.appendChild(p); g.appendChild(c);
+    });
+  }
+  function apply(c) {
+    var a = $('announce'); if (a) { if (c.announce && c.announce.show && c.announce.text) { a.textContent = c.announce.text; a.style.display = 'block'; } else a.style.display = 'none'; }
+    var h = c.hero || {};
+    txt('heroBadge', h.badge); txt('heroTitle', h.title); txt('heroText', h.text); btn('heroBtn1', h.btn1Text, h.btn1Link); btn('heroBtn2', h.btn2Text, h.btn2Link);
+    var b = $('banner'), bi = $('bannerImg');
+    if (b && c.banner) { if (c.banner.show === false) b.style.display = 'none'; else { b.style.display = ''; if (c.banner.imageId && bi) bi.src = '/api/image?id=' + c.banner.imageId; } }
+    title('solTitle', c.solutionsTitle); cards('solGrid', 'solSection', c.solutions, true);
+    title('whyTitle', c.whyTitle); cards('whyGrid', 'whySection', c.why, false);
+    var t = c.cta || {}; txt('ctaTitle', t.title); txt('ctaText', t.text); btn('ctaBtn', t.btnText, t.btnLink);
+  }
+  fetch('/api/site').then(function (r) { return r.ok ? r.json() : null; }).then(function (d) { if (d && d.content) apply(d.content); }).catch(function () {});
+})();
+</script>
 </body>
 </html>
