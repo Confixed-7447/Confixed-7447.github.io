@@ -6,7 +6,7 @@
 <link rel="apple-touch-icon" href="/1796315458319.png">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="robots" content="noindex, nofollow">
-<title>Website Content | ConFixed (v4)</title>
+<title>Website Content | ConFixed (v5)</title>
 <style>
 :root{--teal:#009999;--teal-d:#007777;--black:#111;--bg:#f4f8f8;--red:#c0392b;--line:#e3eaea;--gray:#555}
 *{box-sizing:border-box;margin:0;padding:0}
@@ -137,7 +137,7 @@ window.P = (function () {
     v.appendChild(P.cards([['Products', P.n(ps.length)], ['Shown on website', P.n(ps.filter(function (p) { return p.published; }).length)],
       ['Hidden', P.n(ps.filter(function (p) { return !p.published; }).length)], ['Without photo', P.n(ps.filter(function (p) { return !p.image_id; }).length), true], ['Emails sent (recent)', P.n(sent)]]));
     var b = P.box('Quick actions');
-    [['Edit landing page', '#landing'], ['Add a product', '#products'], ['Send an email', '#email']].forEach(function (x) { var a = el('a', 'b', x[0]); a.href = x[1]; a.style.marginRight = '.5rem'; b.appendChild(a); });
+    [['Edit landing page', '#landing'], ['SEO settings', '#seo'], ['Add a product', '#products'], ['Send an email', '#email']].forEach(function (x) { var a = el('a', 'b', x[0]); a.href = x[1]; a.style.marginRight = '.5rem'; b.appendChild(a); });
     var s = el('a', 'b ghost', 'View website products page'); s.href = '../products.html'; s.target = '_blank'; b.appendChild(s);
     b.appendChild(el('p', 'note', 'Changes you save here appear on the website within about a minute. No GitHub or Cloudflare steps are needed.'));
     v.appendChild(b);
@@ -326,8 +326,82 @@ window.P = (function () {
     load();
   }
 
+
+  // ---------- SEO management ----------
+  function seo(v) {
+    var S = null, pages = [], previews = [];
+    function refresh() { previews.forEach(function (f) { f(); }); }
+    function field(parent, label, obj, key, o) {
+      o = o || {}; var d = el('div'); d.appendChild(el('label', '', label)); var i = el(o.multi ? 'textarea' : 'input'); i.value = obj[key] || ''; if (o.multi) i.style.minHeight = '70px'; if (o.ph) i.placeholder = o.ph;
+      var c = el('small'); c.style.color = '#555';
+      function count() {
+        var n = i.value.length; c.textContent = o.max ? n + ' characters (best: ' + (o.min ? o.min + '\u2013' : 'up to ') + o.max + ')' : ''; c.style.color = o.max && (n > o.max || (n && n < (o.min || 0))) ? '#b26a00' : '#555';
+      }
+      i.oninput = function () { obj[key] = i.value; count(); refresh(); }; d.appendChild(i); d.appendChild(c); parent.appendChild(d); count(); return i;
+    }
+    function snippet(parent, path, p) {
+      var d = el('div'), t = el('div'), u = el('div'), x = el('div'); d.style.cssText = 'border:1px solid #e3eaea;border-radius:8px;padding:.7rem;margin:.4rem 0 .6rem;background:#fff';
+      t.style.cssText = 'color:#1a0dab;font-size:1.05rem'; u.style.cssText = 'color:#006621;font-size:.8rem'; x.style.cssText = 'color:#545454;font-size:.85rem';
+      d.appendChild(t); d.appendChild(u); d.appendChild(x); parent.appendChild(d);
+      previews.push(function () { t.textContent = p.title || '(uses the title already built into the page)'; u.textContent = (S.global.canonicalHost || location.origin) + path; x.textContent = p.description || S.global.description || ''; });
+    }
+    async function checkEngine(box) {
+      var ok = false;
+      try { var r = await fetch('/sitemap.xml', { cache: 'no-store' }); ok = (r.headers.get('content-type') || '').indexOf('xml') > -1; } catch (e) { ok = false; }
+      box.className = ok ? 'note' : 'warnbox';
+      box.textContent = ok ? '\u2714 SEO engine is active on the website.' : 'The SEO engine is not active on the website yet, so saved settings will not appear on pages. Upload functions/_middleware.js and _routes.json to your repository and wait for the deployment to finish.';
+    }
+    async function save() {
+      var r = await P.api('POST', '/api/admin/seo', { content: S });
+      r.ok ? (S = r.data.content, P.say('Saved. Pages update within about a minute.', true)) : P.say(r.data.error || 'Save failed', false);
+    }
+    function actions() {
+      var bar = el('div', 'bar'), d = el('div'), sv = el('button', 'b', 'Save SEO settings'); sv.onclick = save; d.appendChild(sv);
+      [['View sitemap', '../sitemap.xml'], ['View robots.txt', '../robots.txt']].forEach(function (x) { var a = el('a', 'b ghost', x[0]); a.href = x[1]; a.target = '_blank'; a.style.marginLeft = '.4rem'; d.appendChild(a); });
+      var rs = el('button', 'b bad', 'Restore defaults'); rs.style.marginLeft = '.4rem';
+      rs.onclick = async function () { if (!confirm('Remove your SEO settings and go back to the defaults?')) return; var r = await P.api('POST', '/api/admin/seo/reset', {}); r.ok ? (P.say('Defaults restored.', true), load()) : P.say(r.data.error || 'Failed', false); };
+      d.appendChild(rs); bar.appendChild(d); return bar;
+    }
+    function draw(meta) {
+      v.innerHTML = ''; previews = [];
+      var st = el('div', 'note', 'Checking SEO engine\u2026'); v.appendChild(st); checkEngine(st);
+      v.appendChild(el('div', 'warnbox', meta.isDefault ? 'These are the suggested settings. Nothing is changed on your website until you press Save.' : 'Your saved SEO settings are in use.'));
+      v.appendChild(actions());
+      var g = P.box('Whole website (used when a page has no setting of its own)');
+      field(g, 'Website name', S.global, 'siteName'); field(g, 'Preferred website address (optional)', S.global, 'canonicalHost', { ph: 'https://www.yourdomain.com' });
+      g.appendChild(el('p', 'note', 'Set this to your main address so Google does not treat the pages.dev address as a duplicate.'));
+      field(g, 'Default description', S.global, 'description', { multi: true, min: 70, max: 160 }); field(g, 'Default keywords (comma separated)', S.global, 'keywords', { multi: true });
+      g.appendChild(el('label', '', 'Default social sharing image'));
+      var im = el('img'); im.style.cssText = 'max-width:240px;max-height:130px;border-radius:8px;display:block;margin:.4rem 0'; im.src = S.global.ogImageId ? '/api/image?id=' + S.global.ogImageId : ''; im.style.display = S.global.ogImageId ? 'block' : 'none'; g.appendChild(im);
+      var fi = el('input'); fi.type = 'file'; fi.accept = 'image/jpeg,image/png,image/webp';
+      fi.onchange = async function () {
+        var f = fi.files[0]; if (!f) return;
+        try { var d = await shrinkTo(f, 1200), r = await P.api('POST', '/api/admin/upload-image', { dataUrl: d }); if (!r.ok) return P.say(r.data.error || 'Upload failed', false); S.global.ogImageId = r.data.id; im.src = d; im.style.display = 'block'; P.say('Image ready. Click Save SEO settings.', true); }
+        catch (e) { P.say('Could not read that image.', false); }
+      };
+      g.appendChild(fi); var rm = el('button', 'b ghost sm', 'Remove image'); rm.onclick = function () { S.global.ogImageId = null; im.style.display = 'none'; fi.value = ''; }; g.appendChild(rm);
+      g.appendChild(el('p', 'note', 'Shown when your website link is shared on WhatsApp, Facebook and similar. Best size: 1200 \u00D7 630.')); v.appendChild(g);
+      var pb = P.box('Individual pages'); pb.appendChild(el('p', 'note', 'Leave a field empty to use the whole-website setting (or the text already built into the page).'));
+      pages.forEach(function (pg) {
+        var p = S.pages[pg.slug] = S.pages[pg.slug] || {}, d = el('details'); d.style.cssText = 'border:1px solid #e3eaea;border-radius:8px;padding:.6rem .8rem;margin-bottom:.6rem';
+        var sm = el('summary', '', pg.label + '  \u00B7  ' + pg.path + (p.noindex ? '  \u00B7  hidden from search' : '')); sm.style.cssText = 'cursor:pointer;font-weight:700'; d.appendChild(sm);
+        snippet(d, pg.path, p);
+        field(d, 'Page title', p, 'title', { max: 60, ph: 'Shown in the browser tab and Google results' }); field(d, 'Description', p, 'description', { multi: true, min: 70, max: 160 }); field(d, 'Keywords (comma separated)', p, 'keywords', { multi: true });
+        var l = el('label'), c = el('input'); c.type = 'checkbox'; c.checked = !!p.noindex; c.style.cssText = 'width:auto;margin-right:.5rem'; c.onchange = function () { p.noindex = c.checked; }; l.appendChild(c); l.appendChild(document.createTextNode('Hide this page from search engines')); d.appendChild(l);
+        pb.appendChild(d);
+      });
+      v.appendChild(pb); v.appendChild(el('p', 'note', 'Search engines can take days or weeks to show new titles and descriptions. Google Search Console can speed this up. The keywords field is kept for completeness, but Google no longer uses it for ranking.'));
+      v.appendChild(actions()); refresh();
+    }
+    async function load() {
+      var r = await P.api('GET', '/api/admin/seo'); if (!r.ok) { v.appendChild(el('p', '', r.data.error || 'Could not load.')); return; }
+      S = r.data.content; S.global = S.global || {}; S.pages = S.pages || {}; pages = r.data.pages || []; draw(r.data);
+    }
+    load();
+  }
+
   P.init({ key: 'cf_cms', title: 'Website Content', verify: '/api/admin/products',
-    tabs: [{ id: 'overview', label: 'Overview', render: overview }, { id: 'landing', label: 'Landing Page', render: landing }, { id: 'products', label: 'Products', render: products }, { id: 'email', label: 'Email', render: email }] });
+    tabs: [{ id: 'overview', label: 'Overview', render: overview }, { id: 'landing', label: 'Landing Page', render: landing }, { id: 'seo', label: 'SEO', render: seo }, { id: 'products', label: 'Products', render: products }, { id: 'email', label: 'Email', render: email }] });
 })();
 </script>
 </body>
