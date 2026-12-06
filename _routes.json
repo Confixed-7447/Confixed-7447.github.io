@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "include": ["/", "/index.html", "/products", "/products.html", "/about", "/about.html", "/contact", "/contact.html", "/careers", "/careers.html", "/dealer-login", "/dealer-login.html", "/dealer-register", "/dealer-register.html", "/employee-login", "/employee-login.html", "/sitemap.xml", "/robots.txt", "/api/*"],
+  "exclude": []
+}
