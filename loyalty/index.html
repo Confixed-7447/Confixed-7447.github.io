@@ -2,9 +2,11 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
+<link rel="icon" type="image/png" href="/1796315458319.png">
+<link rel="apple-touch-icon" href="/1796315458319.png">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="robots" content="noindex, nofollow">
-<title>Loyalty & Rewards | ConFixed (v3)</title>
+<title>Loyalty &amp; Rewards | ConFixed (v4)</title>
 <style>
 :root{--teal:#009999;--teal-d:#007777;--black:#111;--bg:#f4f8f8;--red:#c0392b;--line:#e3eaea;--gray:#555}
 *{box-sizing:border-box;margin:0;padding:0}
@@ -176,6 +178,7 @@ window.P = (function () {
   async function coupons(v) {
     var pr = await P.api('GET', '/api/admin/products'), ps = (pr.data.products || []).filter(function (p) { return p.active; });
     var box = P.box('Generate coupons');
+    var plink = el('a', 'b dark', 'Print coupons as PDF (with barcodes)'); plink.href = '../coupon-print.html'; plink.style.cssText = 'display:inline-block;margin-bottom:.8rem'; box.appendChild(plink);
     if (!ps.length) { box.appendChild(el('p', '', 'No product has coupons enabled yet. In the Website Content module, edit a product and tick "Enable reward coupons".')); v.appendChild(box); }
     else {
       var s = sel(ps.map(function (p) { return [p.sku, p.name + ' (' + p.points + ' pts)']; })), qn = input('', 'number'); qn.value = 10; qn.min = 1; qn.max = 500; var bt = input('e.g. Dec-2026-lot1'), go = el('button', 'b', 'Generate');
