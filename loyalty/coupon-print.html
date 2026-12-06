@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<link rel="icon" type="image/png" href="/1796315458319.png">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex, nofollow">
+<title>Printable Coupons | ConFixed</title>
+<style>
+:root{--teal:#009999;--teal-d:#007777;--black:#111;--bg:#f4f8f8;--red:#c0392b}
+*{box-sizing:border-box}
+body{margin:0;font-family:'Segoe UI',Tahoma,sans-serif;background:var(--bg);color:var(--black);line-height:1.5}
+.tool{max-width:760px;margin:0 auto;padding:1rem}
+.top{background:var(--black);color:#fff;padding:.7rem 1.1rem;border-bottom:4px solid var(--teal);display:flex;justify-content:space-between;align-items:center}
+.top b span{color:var(--teal)}.top a{color:#9ee;font-weight:700;text-decoration:none;font-size:.9rem}
+.box{background:#fff;border-radius:8px;padding:1.1rem;margin-bottom:1rem;box-shadow:0 2px 10px rgba(0,0,0,.06);border-top:4px solid var(--teal)}
+h1{font-size:1.25rem;margin:.2rem 0 1rem}label{display:block;font-weight:700;font-size:.86rem;margin-top:.6rem}
+input,select{width:100%;padding:.6rem;border:1px solid #ccd6d6;border-radius:6px;font:inherit;margin:.25rem 0 .4rem;background:#fff}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:.7rem}@media(max-width:600px){.grid{grid-template-columns:1fr}}
+button{font:inherit;font-weight:700;border:0;border-radius:6px;padding:.6rem 1.1rem;cursor:pointer;background:var(--teal);color:#fff;margin:.3rem .4rem .3rem 0}
+button.dark{background:var(--black)}button:disabled{opacity:.5;cursor:default}
+.warn{background:#fff7e0;border-left:4px solid #e0a800;padding:.7rem 1rem;border-radius:6px;font-size:.9rem;margin:.6rem 0}
+.msg{font-weight:700;margin:.5rem 0}.msg.err{color:var(--red)}.note{color:#555;font-size:.82rem}
+#preview{margin:0 auto;transform-origin:top left}#printArea{display:none}
+
+/* ===== Coupon template (sizes in mm, so it prints at true size) ===== */
+.sheet{width:210mm;height:297mm;padding:10mm;display:grid;grid-template-columns:repeat(2,95mm);grid-auto-rows:54mm;background:#fff;margin:0 auto 12px;overflow:hidden}
+.coupon{position:relative;width:95mm;height:54mm;border:.3mm dashed #8fa3a3;display:flex;overflow:hidden;background:#fff;font-family:'Segoe UI',Arial,sans-serif}
+.c-left{width:27mm;background:#009999;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:space-between;padding:3mm 2mm;text-align:center}
+.c-logo-box{background:#fff;border-radius:1.5mm;width:22mm;height:12mm;display:flex;align-items:center;justify-content:center;overflow:hidden;color:#111;font-weight:800;font-size:3.4mm}
+.c-logo{max-width:21mm;max-height:11mm}
+.c-brand{font-size:2.6mm;font-weight:700;letter-spacing:.2mm;text-transform:uppercase;line-height:1.25}
+.c-serial{font-size:2.4mm;opacity:.95}
+.c-main{flex:1;padding:3mm 3.5mm;display:flex;flex-direction:column;justify-content:space-between;min-width:0}
+.c-pts{display:flex;align-items:baseline;gap:1.5mm;color:#007777}.c-pts b{font-size:9mm;line-height:1}.c-pts span{font-size:3.2mm;font-weight:700}
+.c-prod{font-size:3mm;color:#333;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.c-bc{width:60mm;height:10mm;display:block}
+.c-token{font:700 3.4mm/1 'Courier New',monospace;letter-spacing:.4mm}
+.c-note{font-size:2.1mm;color:#555;line-height:1.25}
+.c-wm{position:absolute;left:0;top:0;right:0;bottom:0;display:none;align-items:center;justify-content:center;font-size:8mm;font-weight:800;color:rgba(200,0,0,.2);transform:rotate(-18deg);pointer-events:none}
+.sample .c-wm{display:flex}
+@media print{@page{size:A4;margin:0}body{background:#fff}.top,.tool,#preview{display:none!important}#printArea{display:block!important}.sheet{margin:0;break-after:page}}
+</style>
+</head>
+<body>
+<div class="top"><b><span>CON</span>Fixed &middot; Printable Coupons</b><a href="loyalty/">&larr; Loyalty &amp; Rewards</a></div>
+<div class="tool" id="tool">
+  <div class="box" id="loginBox" style="display:none"><h1>Admin login</h1><p class="note">Log in at <a href="loyalty/">/loyalty/</a> first, or paste your access token here.</p><input id="tok" type="password" placeholder="Access token" autocomplete="off"><button id="tokBtn">Continue</button></div>
+  <div class="box" id="formBox">
+    <h1>Create printable coupons</h1>
+    <div class="grid">
+      <div><label>Type</label><select id="mode"><option value="real">Real coupons (valid, saved in the system)</option><option value="sample">Sample (design check, NOT valid)</option></select></div>
+      <div><label>Product</label><select id="prod"></select><input id="pname" placeholder="Product name on coupon" style="display:none"></div>
+      <div><label>How many coupons (1 to 500)</label><input id="qty" type="number" min="1" max="500" value="10"></div>
+      <div><label>Start serial number at</label><input id="start" type="number" min="1" value="1"></div>
+      <div><label>Batch label (optional)</label><input id="batch" placeholder="e.g. Dec-2026-lot1"></div>
+      <div id="sptsBox" style="display:none"><label>Points to show (sample)</label><input id="spts" type="number" min="1" value="100"></div>
+    </div>
+    <div class="warn" id="realWarn"><b>Real coupons are created in the system the moment you press the button.</b> The secret codes are shown only once, so download the PDF (and the CSV backup) before closing this page.</div>
+    <button id="genBtn">Generate &amp; preview</button>
+    <div class="msg" id="status"></div>
+    <div id="actions" style="display:none"><button id="pdfBtn" class="dark">Download PDF</button><button id="printBtn" class="dark">Print</button><button id="csvBtn" class="dark">Download CSV backup</button></div>
+    <p class="note">10 coupons per A4 page (2 &times; 5), each 95 &times; 54 mm. Print at 100% scale (no &ldquo;fit to page&rdquo;) and cut along the dashed lines.</p>
+  </div>
+</div>
+<div id="preview"></div>
+<div id="printArea"></div>
+
+<!-- COUPON TEMPLATE: one coupon. The script copies it for every coupon and fills the data-f placeholders. -->
+<template id="tpl">
+  <div class="coupon">
+    <div class="c-left">
+      <div class="c-logo-box"><img class="c-logo" data-f="logo" alt="ConFixed"></div>   <!-- brand logo -->
+      <div class="c-brand">Dealer Reward Coupon</div>
+      <div class="c-serial">No. <span data-f="serial"></span></div>                      <!-- sequential serial -->
+    </div>
+    <div class="c-main">
+      <div class="c-pts"><b data-f="points"></b><span>POINTS</span></div>               <!-- point value -->
+      <div class="c-prod" data-f="product"></div>
+      <canvas class="c-bc" data-f="barcode"></canvas>                                   <!-- barcode, drawn from the token -->
+      <div class="c-token" data-f="token"></div>                                        <!-- unique token number -->
+      <div class="c-note">Scan in the ConFixed dealer area or type the code. One use only.</div>
+    </div>
+    <div class="c-wm">SAMPLE &middot; NOT VALID</div>
+  </div>
+</template>
+
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var LOGO = '/file_000000000f1882128d5e4441aa72ca8b.png';
+  var LIB = {
+    barcode: 'https://cdnjs.cloudflare.com/ajax/libs/jsbarcode/3.9.0/JsBarcode.all.min.js',
+    h2c: 'https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js',
+    pdf: 'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js'
+  };
+  var token = sessionStorage.getItem('cf_loyalty') || '', products = [], items = [], sample = false, meta = {}, busy = false;
+  var loaded = {};
+  function load(url) {
+    return loaded[url] || (loaded[url] = new Promise(function (res, rej) {
+      var s = document.createElement('script'); s.src = url; s.onload = res; s.onerror = function () { delete loaded[url]; rej(new Error('Could not load a required library. Check your internet connection.')); }; document.head.appendChild(s);
+    }));
+  }
+  function say(t, err) { var s = $('status'); s.textContent = t; s.className = 'msg' + (err ? ' err' : ''); }
+  function pad(n, w) { n = String(n); while (n.length < w) n = '0' + n; return n; }
+  function chunk(a, n) { var o = []; for (var i = 0; i < a.length; i += n) o.push(a.slice(i, i + n)); return o; }
+  function pause() { return new Promise(function (r) { setTimeout(r, 0); }); }
+  async function api(m, p, b) {
+    var r = await fetch(p, { method: m, headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: b ? JSON.stringify(b) : undefined });
+    var d = {}; try { d = await r.json(); } catch (e) {}
+    return { status: r.status, ok: r.ok, data: d };
+  }
+
+  // ---------- template -> coupon -> sheet ----------
+  function couponEl(it) {
+    var c = $('tpl').content.firstElementChild.cloneNode(true);
+    function f(n) { return c.querySelector('[data-f="' + n + '"]'); }
+    f('serial').textContent = it.serial; f('points').textContent = it.points; f('product').textContent = it.product; f('token').textContent = it.token;
+    var logo = f('logo'); logo.onerror = function () { var t = document.createElement('span'); t.textContent = 'ConFixed'; logo.replaceWith(t); }; logo.src = LOGO;
+    window.JsBarcode(f('barcode'), it.token.replace(/-/g, ''), { format: 'CODE128', width: 4, height: 100, displayValue: false, margin: 0 });
+    if (sample) c.classList.add('sample');
+    return c;
+  }
+  function sheetEl(list) { var s = document.createElement('div'); s.className = 'sheet'; list.forEach(function (it) { s.appendChild(couponEl(it)); }); return s; }
+  function renderPreview() {
+    var pv = $('preview'); pv.innerHTML = '';
+    chunk(items, 10).slice(0, 2).forEach(function (l) { pv.appendChild(sheetEl(l)); });
+    pv.style.zoom = Math.min(1, (window.innerWidth - 24) / 794);
+  }
+
+  // ---------- generate ----------
+  async function generate() {
+    if (busy) return; sample = $('mode').value === 'sample';
+    var qty = parseInt($('qty').value, 10), start = parseInt($('start').value, 10) || 1, batch = $('batch').value.trim();
+    if (!(qty >= 1 && qty <= 500)) return say('Enter a quantity from 1 to 500.', true);
+    var p = products[$('prod').selectedIndex], points, name, codes;
+    busy = true; $('genBtn').disabled = true; $('actions').style.display = 'none';
+    try {
+      if (sample) {
+        points = parseInt($('spts').value, 10) || 100; name = $('pname').value.trim() || 'Product name';
+        codes = []; for (var i = 0; i < qty; i++) codes.push('SAMPLE-' + pad(start + i, 4));
+      } else {
+        if (!p) throw new Error('Choose a product. Only products with coupons enabled are listed.');
+        if (!confirm('This creates ' + qty + ' real coupons for "' + p.name + '" in the system. Continue?')) { busy = false; $('genBtn').disabled = false; return; }
+        say('Creating coupons\u2026');
+        var r = await api('POST', '/api/admin/coupons/generate', { sku: p.sku, quantity: qty, batch: batch });
+        if (!r.ok) throw new Error(r.data.error || 'Could not create coupons.');
+        codes = r.data.codes; points = r.data.points; name = r.data.product; batch = r.data.batch; meta = { sku: r.data.sku, batch: batch };
+      }
+      if (sample) meta = { sku: 'SAMPLE', batch: batch || 'sample' };
+      var w = Math.max(4, String(start + codes.length - 1).length);
+      items = codes.map(function (c, i) { return { token: c, serial: pad(start + i, w), points: points, product: name }; });
+      say('Preparing barcodes\u2026'); await load(LIB.barcode); renderPreview();
+      $('actions').style.display = 'block';
+      say(items.length + ' coupons ready (' + Math.ceil(items.length / 10) + ' pages). ' + (sample ? 'Sample only: these codes are not valid.' : 'Download the PDF and CSV now; the codes cannot be shown again.'));
+    } catch (e) { say(e.message, true); }
+    busy = false; $('genBtn').disabled = false;
+  }
+
+  // ---------- PDF: every page is drawn separately, so even 500 coupons stay light on memory ----------
+  async function makePdf() {
+    if (busy || !items.length) return; busy = true; $('pdfBtn').disabled = true;
+    var stage = null;
+    try {
+      say('Loading PDF tools\u2026'); await Promise.all([load(LIB.barcode), load(LIB.h2c), load(LIB.pdf)]);
+      var pdf = new window.jspdf.jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait' });
+      stage = document.createElement('div'); stage.style.cssText = 'position:fixed;left:-10000px;top:0;width:210mm'; document.body.appendChild(stage);
+      var pages = chunk(items, 10), scale = /Mobi|Android/i.test(navigator.userAgent) ? 2 : 3;
+      for (var i = 0; i < pages.length; i++) {
+        say('Building PDF: page ' + (i + 1) + ' of ' + pages.length + '\u2026');
+        var sh = sheetEl(pages[i]); sh.style.margin = '0'; stage.appendChild(sh);
+        await Promise.all(Array.prototype.map.call(sh.querySelectorAll('img'), function (im) { return im.decode ? im.decode().catch(function () {}) : null; }));
+        await pause();
+        var cv = await window.html2canvas(sh, { scale: scale, useCORS: true, backgroundColor: '#ffffff', logging: false });
+        if (i) pdf.addPage();
+        pdf.addImage(cv.toDataURL('image/jpeg', 0.92), 'JPEG', 0, 0, 210, 297);
+        stage.removeChild(sh);
+      }
+      var fname = 'coupons-' + (meta.sku || 'batch') + '-' + (meta.batch || 'print').replace(/[^\w-]+/g, '_') + '.pdf';
+      pdf.save(fname); say('PDF downloaded: ' + fname);
+    } catch (e) { say('PDF failed: ' + e.message, true); }
+    if (stage && stage.parentNode) stage.parentNode.removeChild(stage);
+    busy = false; $('pdfBtn').disabled = false;
+  }
+
+  async function printAll() {
+    if (!items.length) return;
+    var pa = $('printArea'); pa.innerHTML = ''; chunk(items, 10).forEach(function (l) { pa.appendChild(sheetEl(l)); });
+    window.onafterprint = function () { pa.innerHTML = ''; }; window.print();
+  }
+  function csv() {
+    var q = function (v) { return '"' + String(v).replace(/"/g, '""') + '"'; };
+    var rows = [['code', 'serial', 'points', 'product', 'batch']].concat(items.map(function (it) { return [it.token, it.serial, it.points, it.product, meta.batch || '']; }));
+    var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\uFEFF' + rows.map(function (r) { return r.map(q).join(','); }).join('\n')], { type: 'text/csv' }));
+    a.download = 'coupon-codes-' + (meta.sku || 'batch') + '-' + (meta.batch || 'print').replace(/[^\w-]+/g, '_') + '.csv'; a.click();
+  }
+
+  // ---------- setup ----------
+  function modeChanged() {
+    var s = $('mode').value === 'sample';
+    $('prod').style.display = s ? 'none' : ''; $('pname').style.display = s ? '' : 'none'; $('sptsBox').style.display = s ? '' : 'none'; $('realWarn').style.display = s ? 'none' : '';
+  }
+  async function loadProducts() {
+    var r = await api('GET', '/api/admin/products');
+    if (r.status === 401) { sessionStorage.removeItem('cf_loyalty'); token = ''; $('loginBox').style.display = 'block'; say('Please log in again.', true); return; }
+    products = (r.data.products || []).filter(function (p) { return p.active; });
+    var s = $('prod'); s.innerHTML = '';
+    products.forEach(function (p) { var o = document.createElement('option'); o.textContent = p.name + ' (' + p.points + ' pts)'; s.appendChild(o); });
+    if (!products.length) say('No product has coupons enabled yet. Use Sample mode, or enable coupons for a product in the Website Content module.', true);
+  }
+  $('mode').onchange = modeChanged; $('genBtn').onclick = generate; $('pdfBtn').onclick = makePdf; $('printBtn').onclick = printAll; $('csvBtn').onclick = csv;
+  $('tokBtn').onclick = function () { token = $('tok').value.trim(); if (token) { sessionStorage.setItem('cf_loyalty', token); $('loginBox').style.display = 'none'; loadProducts(); } };
+  modeChanged();
+  if (token) loadProducts(); else { $('loginBox').style.display = 'block'; }
+})();
+</script>
+</body>
+</html>

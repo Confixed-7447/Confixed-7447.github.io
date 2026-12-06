@@ -125,7 +125,7 @@
       stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
       var v = $('scanVideo'); v.srcObject = stream; v.style.display = 'block'; await v.play();
       scanning = true; $('scanBtn').textContent = 'Stop camera';
-      var det = new BarcodeDetector({ formats: ['qr_code'] });
+      var fm = await BarcodeDetector.getSupportedFormats(), want = ['qr_code', 'code_128'].filter(function (x) { return fm.indexOf(x) >= 0; }); var det = new BarcodeDetector(want.length ? { formats: want } : undefined);
       while (scanning) {
         try { var f = await det.detect(v); if (f.length) { stopCam(); submit(f[0].rawValue); return; } } catch (e) {}
         await new Promise(function (x) { setTimeout(x, 250); });
