@@ -107,7 +107,7 @@ function isAdmin(request, env) {
   if (!h.startsWith('Bearer ')) return false;
   const t = h.slice(7);
   const path = new URL(request.url).pathname.replace(/\/+$/, '');
-  const cms = /^\/api\/admin\/(products|upload-image|email|site)/.test(path);           // website-content endpoints
+  const cms = /^\/api\/admin\/(products|upload-image|email|site|seo)/.test(path);           // website-content endpoints
   const readProducts = request.method === 'GET' && path === '/api/admin/products'; // loyalty may read the product list
   const ok = (v) => !!v && safeEqual(t, v);
   return ok(env.ADMIN_TOKEN) || (cms && ok(env.CMS_ADMIN_TOKEN)) || ((!cms || readProducts) && ok(env.LOYALTY_ADMIN_TOKEN));
@@ -1010,7 +1010,7 @@ async function adminClaimAct({ request, env }) {
   return json({ error: 'action must be fulfil or reject.' }, 400);
 }
 
-const REWARD_HANDLERS = new Set([handleSite, adminSiteGet, adminSiteSave, adminSiteReset, adminList, adminOverview, adminBatches, adminEmailSend, adminEmailLog, handleCatalog, handleImage, adminSeed, adminUploadImage, adminReport, handleClaim, adminClaimsList, adminClaimAct, handleScan, handleSummary, handleRedeem, adminProductsList, adminProductSave,
+const REWARD_HANDLERS = new Set([adminSeoGet, adminSeoSave, adminSeoReset, handleSite, adminSiteGet, adminSiteSave, adminSiteReset, adminList, adminOverview, adminBatches, adminEmailSend, adminEmailLog, handleCatalog, handleImage, adminSeed, adminUploadImage, adminReport, handleClaim, adminClaimsList, adminClaimAct, handleScan, handleSummary, handleRedeem, adminProductsList, adminProductSave,
   adminGenerate, adminRedemptionsList, adminRedemptionAct, adminMilestonesList, adminMilestoneSave]);
 
 // ---------- Landing page content (editable from the CMS module) ----------
@@ -1132,6 +1132,97 @@ async function adminSiteReset({ request, env }) {
   return json({ success: true, content: DEFAULT_HOME });
 }
 
+// ---------- SEO settings (editable from the CMS module; applied to pages by functions/_middleware.js) ----------
+const SEO_PAGES = [{"slug": "home", "label": "Home", "path": "/"}, {"slug": "products", "label": "Products", "path": "/products"}, {"slug": "about", "label": "About Us", "path": "/about"}, {"slug": "contact", "label": "Contact", "path": "/contact"}, {"slug": "careers", "label": "Careers", "path": "/careers"}, {"slug": "dealer-login", "label": "Dealer Login", "path": "/dealer-login"}, {"slug": "dealer-register", "label": "Dealer Registration", "path": "/dealer-register"}, {"slug": "employee-login", "label": "Employee Login", "path": "/employee-login"}];
+const DEFAULT_SEO = {
+ "global": {
+  "siteName": "ConFixed",
+  "canonicalHost": "",
+  "description": "ConFixed offers high-quality construction chemicals: wall putty, tile adhesives, grouts, waterproofing, tile and stone care, and tools. Build Stronger, Finish Better.",
+  "keywords": "construction chemicals, wall putty, tile adhesive, epoxy grout, waterproofing, tile care, ConFixed",
+  "ogImageId": null
+ },
+ "pages": {
+  "home": {
+   "title": "ConFixed | Build Stronger, Finish Better",
+   "description": "",
+   "keywords": "",
+   "noindex": false
+  },
+  "products": {
+   "title": "Products | ConFixed Construction Chemicals",
+   "description": "Explore ConFixed wall putty, tile adhesives, epoxy grouts, waterproofing solutions, tile and stone care products and tools.",
+   "keywords": "",
+   "noindex": false
+  },
+  "about": {
+   "title": "About Us | ConFixed",
+   "description": "Learn about ConFixed and ConFixed Buildochem: our mission to provide durable construction chemicals and reliable technical support.",
+   "keywords": "",
+   "noindex": false
+  },
+  "contact": {
+   "title": "Contact Us | ConFixed",
+   "description": "Contact ConFixed for dealership inquiries, bulk orders and technical assistance. WhatsApp +91 8001513568.",
+   "keywords": "",
+   "noindex": false
+  },
+  "careers": {
+   "title": "Careers | ConFixed",
+   "description": "Explore career options at ConFixed in sales, technical support, operations and marketing.",
+   "keywords": "",
+   "noindex": false
+  },
+  "dealer-login": {
+   "title": "Dealer Login | ConFixed",
+   "description": "Approved ConFixed dealers can log in to view reward points and place orders.",
+   "keywords": "",
+   "noindex": false
+  },
+  "dealer-register": {
+   "title": "Dealer Registration | ConFixed",
+   "description": "Apply to become an authorised ConFixed dealer.",
+   "keywords": "",
+   "noindex": false
+  },
+  "employee-login": {
+   "title": "Employee Login | ConFixed",
+   "description": "",
+   "keywords": "",
+   "noindex": true
+  }
+ }
+};
+function cleanSeo(b) {
+  const t = (v, n) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
+  const g = b.global || {}, P = b.pages || {};
+  const host = t(g.canonicalHost, 120).replace(/\/+$/, '');
+  const pages = {};
+  SEO_PAGES.forEach(({ slug }) => { const x = P[slug] || {}; pages[slug] = { title: t(x.title, 120), description: t(x.description, 320), keywords: t(x.keywords, 300), noindex: !!x.noindex }; });
+  return { global: { siteName: t(g.siteName, 60) || DEFAULT_SEO.global.siteName, canonicalHost: /^https?:\/\/[a-z0-9.-]+(:\d+)?$/i.test(host) ? host : '',
+    description: t(g.description, 320), keywords: t(g.keywords, 300), ogImageId: /^[a-f0-9]{24}$/.test(String(g.ogImageId || '')) ? g.ogImageId : null }, pages };
+}
+async function adminSeoGet({ request, env }) {
+  if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
+  const r = await env.DB.prepare("SELECT v FROM site_content WHERE k = 'seo'").first();
+  let content = null; try { content = r ? JSON.parse(r.v) : null; } catch (e) { /* ignore */ }
+  return json({ content: content || DEFAULT_SEO, isDefault: !content, pages: SEO_PAGES });
+}
+async function adminSeoSave({ request, env }) {
+  if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
+  const b = await readJson(request, 40000);
+  if (!b || typeof b.content !== 'object' || !b.content) return json({ error: 'Nothing to save.' }, 400);
+  const c = cleanSeo(b.content);
+  await env.DB.prepare("INSERT INTO site_content (k, v, updated_at) VALUES ('seo', ?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v, updated_at = excluded.updated_at")
+    .bind(JSON.stringify(c), Date.now()).run();
+  return json({ success: true, content: c });
+}
+async function adminSeoReset({ request, env }) {
+  if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
+  await env.DB.prepare("DELETE FROM site_content WHERE k = 'seo'").run();
+  return json({ success: true, content: DEFAULT_SEO });
+}
+
 // ---------- Router ----------
 async function handlePing({ env }) {
   // Shows only true/false, never the secret values. Use it to check your setup.
@@ -1176,6 +1267,9 @@ const ROUTES = {
   'POST /api/admin/claims': adminClaimAct,
   'GET /api/admin/products': adminProductsList,
   'POST /api/admin/products': adminProductSave,
+  'GET /api/admin/seo': adminSeoGet,
+  'POST /api/admin/seo': adminSeoSave,
+  'POST /api/admin/seo/reset': adminSeoReset,
   'GET /api/site': handleSite,
   'GET /api/admin/site': adminSiteGet,
   'POST /api/admin/site': adminSiteSave,
