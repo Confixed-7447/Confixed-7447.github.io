@@ -6,7 +6,7 @@
 <link rel="apple-touch-icon" href="/1796315458319.png">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="robots" content="noindex, nofollow">
-<title>Loyalty &amp; Rewards | ConFixed (v4)</title>
+<title>Loyalty &amp; Rewards | ConFixed (v5)</title>
 <style>
 :root{--teal:#009999;--teal-d:#007777;--black:#111;--bg:#f4f8f8;--red:#c0392b;--line:#e3eaea;--gray:#555}
 *{box-sizing:border-box;margin:0;padding:0}
@@ -178,7 +178,7 @@ window.P = (function () {
   async function coupons(v) {
     var pr = await P.api('GET', '/api/admin/products'), ps = (pr.data.products || []).filter(function (p) { return p.active; });
     var box = P.box('Generate coupons');
-    var plink = el('a', 'b dark', 'Print coupons as PDF (with barcodes)'); plink.href = '../coupon-print.html'; plink.style.cssText = 'display:inline-block;margin-bottom:.8rem'; box.appendChild(plink);
+    var plink = el('a', 'b dark', 'Scratch coupons: QR codes, prize ratios and PDF'); plink.href = '../coupon-print.html'; plink.style.cssText = 'display:inline-block;margin-bottom:.8rem'; box.appendChild(plink);
     if (!ps.length) { box.appendChild(el('p', '', 'No product has coupons enabled yet. In the Website Content module, edit a product and tick "Enable reward coupons".')); v.appendChild(box); }
     else {
       var s = sel(ps.map(function (p) { return [p.sku, p.name + ' (' + p.points + ' pts)']; })), qn = input('', 'number'); qn.value = 10; qn.min = 1; qn.max = 500; var bt = input('e.g. Dec-2026-lot1'), go = el('button', 'b', 'Generate');
@@ -196,7 +196,7 @@ window.P = (function () {
     async function batches() {
       var r = await P.api('GET', '/api/admin/batches'), a = r.data.batches || []; bl.innerHTML = '';
       if (!a.length) return empty(bl, 'No coupons generated yet.');
-      bl.appendChild(P.table(['Created', 'Batch', 'Product', 'Total', 'Used', 'Unused'], a.map(function (x) { return [P.date(x.created_at), x.batch, x.product, P.n(x.total), P.n(x.used), P.n(x.total - x.used)]; }), 3));
+      bl.appendChild(P.table(['Created', 'Batch', 'Product', 'Total', 'Used', 'Unused', 'Scratch prize money'], a.map(function (x) { return [P.date(x.created_at), x.batch, x.product, P.n(x.total), P.n(x.used), P.n(x.total - x.used), P.inr(x.prize_total)]; }), 3));
     }
     batches();
   }
@@ -284,15 +284,15 @@ window.P = (function () {
     return {
       title: title, file: 'confixed-' + R.period + '-' + R.date + (R.dealer ? '-' + R.dealer : ''),
       summary: [['Active dealers', T.activeDealers], ['Coupons scanned', T.couponsScanned], ['Points earned', T.pointsEarned], ['Points redeemed', T.pointsRedeemed],
-        ['Money used - approved (INR)', T.moneyUsedInr], ['Money pending (INR)', T.moneyPendingInr], ['Gifts claimed', T.giftsClaimed], ['Points spent on gifts', T.giftPoints]],
+        ['Money used - approved (INR)', T.moneyUsedInr], ['Money pending (INR)', T.moneyPendingInr], ['Gifts claimed', T.giftsClaimed], ['Points spent on gifts', T.giftPoints], ['Scratch prizes on scanned coupons (INR)', T.scratchPrizesInr || 0]],
       settleHead: ['Settlement', 'Requests', 'Points', 'Paid (INR)', 'Pending (INR)'],
       settle: [['Cash (cash + bill adjustment)', S.cash.requests, S.cash.points, S.cash.paidInr, S.cash.pendingInr], ['Gift (gift cards + milestone gifts)', S.gift.requests, S.gift.points, S.gift.paidInr, S.gift.pendingInr]]
         .concat(Object.keys(R.redemptionsByType).map(function (k) { var x = R.redemptionsByType[k]; return ['  ' + k.replace('_', ' '), x.requests, x.points, x.paidInr, x.pendingInr]; })),
       giftHead: ['Gift', 'Claimed', 'Delivered', 'Pending', 'Points'], gifts: R.gifts.map(function (g) { return [g.title, g.claimed, g.fulfilled, g.pending, g.points]; }),
       trendHead: [R.period === 'day' ? 'Hour' : R.period === 'month' ? 'Date' : 'Month', 'Coupons scanned', 'Points earned', 'Points redeemed', 'Money paid (INR)'],
       trend: R.series.map(function (x) { return [bucketLabel(R.period, x.bucket), x.scans, x.earned, x.redeemedPoints, x.paidInr]; }),
-      dealerHead: ['Dealer ID', 'Name', 'Shop', 'Phone', 'Coupons', 'Points earned', 'Points redeemed', 'Money used (INR)', 'Money pending (INR)', 'Gifts'],
-      dealers: R.dealers.map(function (d) { return [d.dealerId, d.name, d.shop, d.phone, d.coupons, d.pointsEarned, d.pointsRedeemed, d.moneyUsedInr, d.moneyPendingInr, d.gifts]; })
+      dealerHead: ['Dealer ID', 'Name', 'Shop', 'Phone', 'Coupons', 'Points earned', 'Points redeemed', 'Money used (INR)', 'Money pending (INR)', 'Gifts', 'Scratch prizes (INR)'],
+      dealers: R.dealers.map(function (d) { return [d.dealerId, d.name, d.shop, d.phone, d.coupons, d.pointsEarned, d.pointsRedeemed, d.moneyUsedInr, d.moneyPendingInr, d.gifts, d.scratchPrizesInr || 0]; })
     };
   }
 
@@ -342,7 +342,7 @@ window.P = (function () {
       R = r.data; out.innerHTML = ''; dl.style.display = 'flex'; var T = R.totals, S = R.settlement;
       var head = P.box(); head.appendChild(el('b', '', PERIOD[R.period] + ' report \u2013 ' + R.date + ' \u2013 ' + (R.dealer ? (R.dealerName || '') + ' (' + R.dealer + ')' : 'All dealers'))); out.appendChild(head);
       out.appendChild(P.cards([['Active dealers', P.n(T.activeDealers)], ['Coupons scanned', P.n(T.couponsScanned)], ['Points earned', P.n(T.pointsEarned)], ['Points redeemed', P.n(T.pointsRedeemed)],
-        ['Money used (approved)', P.inr(T.moneyUsedInr)], ['Money pending', P.inr(T.moneyPendingInr), T.moneyPendingInr > 0], ['Gifts claimed', P.n(T.giftsClaimed)], ['Points on gifts', P.n(T.giftPoints)]]));
+        ['Money used (approved)', P.inr(T.moneyUsedInr)], ['Money pending', P.inr(T.moneyPendingInr), T.moneyPendingInr > 0], ['Gifts claimed', P.n(T.giftsClaimed)], ['Points on gifts', P.n(T.giftPoints)], ['Scratch prizes (scanned coupons)', P.inr(T.scratchPrizesInr || 0)]]));
       // cash vs gift
       var tot = S.cash.points + S.gift.points, two = el('div', 'two');
       [['Cash settlement', 'Cash + bill adjustment', S.cash, false], ['Gift settlement', 'Gift cards + milestone gifts', S.gift, true]].forEach(function (x) {
@@ -355,7 +355,7 @@ window.P = (function () {
       var B = build(R), tb = P.box('Settlement by type'); tb.appendChild(P.table(B.settleHead, B.settle.map(function (r) { return [r[0], P.n(r[1]), P.n(r[2]), P.inr(r[3]), P.inr(r[4])]; }), 1)); out.appendChild(tb);
       var gb = P.box('Gifts claimed'); gb.appendChild(B.gifts.length ? P.table(B.giftHead, B.gifts.map(function (r) { return [r[0], P.n(r[1]), P.n(r[2]), P.n(r[3]), P.n(r[4])]; }), 1) : el('p', '', 'No gifts claimed in this period.')); out.appendChild(gb);
       var rb = P.box('Trend'); rb.appendChild(B.trend.length ? P.table(B.trendHead, B.trend.map(function (r) { return [r[0], P.n(r[1]), P.n(r[2]), P.n(r[3]), P.inr(r[4])]; }), 1) : el('p', '', 'No activity in this period.')); out.appendChild(rb);
-      var db = P.box('Dealer-wise'); db.appendChild(B.dealers.length ? P.table(B.dealerHead, B.dealers.map(function (r) { return [r[0], r[1], r[2], r[3], P.n(r[4]), P.n(r[5]), P.n(r[6]), P.inr(r[7]), P.inr(r[8]), P.n(r[9])]; }), 4) : el('p', '', 'No dealer activity in this period.')); out.appendChild(db);
+      var db = P.box('Dealer-wise'); db.appendChild(B.dealers.length ? P.table(B.dealerHead, B.dealers.map(function (r) { return [r[0], r[1], r[2], r[3], P.n(r[4]), P.n(r[5]), P.n(r[6]), P.inr(r[7]), P.inr(r[8]), P.n(r[9]), P.inr(r[10])]; }), 4) : el('p', '', 'No dealer activity in this period.')); out.appendChild(db);
       out.appendChild(el('p', 'note no-print', 'Periods follow Indian time. Redemptions and gifts are counted on the day they were requested; rejected ones are excluded because their points were refunded. PDF files use plain Latin text, so non-English names may show as "?"; Excel keeps all characters.'));
     };
     go.onclick();
