@@ -4,7 +4,8 @@
 //          /api/me  /api/logout  /api/admin/dealers
 // Needs (Cloudflare dashboard, NOT a wrangler file):
 //   D1 binding  DB   |  secrets  ADMIN_TOKEN, OTP_SECRET
-//   optional: SMS_API_URL, SMS_API_KEY  (or DEV_MODE=true for private testing only)
+//   OTP SMS (Fast2SMS): FAST2SMS_API_KEY  (+ FAST2SMS_ROUTE, FAST2SMS_SENDER_ID, FAST2SMS_MESSAGE_ID for DLT)
+//   OTP_REQUIRED=false turns the OTP step off
 
 const enc = new TextEncoder();
 
@@ -51,7 +52,7 @@ function randomInt(max) {
   return v % max;
 }
 
-const generateOtp = () => String(randomInt(1000000)).padStart(6, '0');
+const generateOtp = () => String(100000 + randomInt(900000)); // 6 digits, no leading zero
 
 function generateDealerId() {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no look-alike characters
@@ -102,37 +103,62 @@ function getCookie(request, name) {
 }
 
 function isAdmin(request, env) {
-  if (!env.ADMIN_TOKEN) return false;
   const h = request.headers.get('Authorization') || '';
-  return h.startsWith('Bearer ') && safeEqual(h.slice(7), env.ADMIN_TOKEN);
+  if (!h.startsWith('Bearer ')) return false;
+  const t = h.slice(7);
+  const path = new URL(request.url).pathname.replace(/\/+$/, '');
+  const cms = /^\/api\/admin\/(products|upload-image|email|site|seo)/.test(path);           // website-content endpoints
+  const readProducts = request.method === 'GET' && path === '/api/admin/products'; // loyalty may read the product list
+  const ok = (v) => !!v && safeEqual(t, v);
+  return ok(env.ADMIN_TOKEN) || (cms && ok(env.CMS_ADMIN_TOKEN)) || ((!cms || readProducts) && ok(env.LOYALTY_ADMIN_TOKEN));
 }
 
-// Sends the OTP to the dealer's phone.
-// Cloudflare cannot send SMS by itself, so connect an SMS provider
-// (MSG91, Fast2SMS, Twilio, etc.). For India, the OTP message template
-// usually has to be registered (DLT) with the provider first.
+// Sends the OTP to the dealer's phone using Fast2SMS (https://www.fast2sms.com).
+// Settings (Cloudflare Pages -> Settings -> Variables and secrets):
+//   FAST2SMS_API_KEY    (secret)  your Fast2SMS "Dev API" authorization key
+//   FAST2SMS_ROUTE      optional  "otp" (default) or "dlt"
+//   FAST2SMS_SENDER_ID  only for route "dlt": your approved 6-letter DLT header
+//   FAST2SMS_MESSAGE_ID only for route "dlt": your approved template message ID
+// The template for route "dlt" must contain exactly one variable: the OTP.
 async function sendOtp(env, phone, otp) {
   // Local testing only. NEVER set DEV_MODE=true on the live site.
   if (env.DEV_MODE === 'true') {
     console.log(`[DEV] OTP for ${phone}: ${otp}`);
     return { devOtp: otp };
   }
-  if (!env.SMS_API_URL || !env.SMS_API_KEY) {
-    throw new Error('SMS provider is not configured');
+  const apiKey = env.FAST2SMS_API_KEY || env.SMS_API_KEY;
+  if (!apiKey) throw new Error('FAST2SMS_API_KEY is not set');
+
+  const route = String(env.FAST2SMS_ROUTE || 'otp').toLowerCase();
+  let payload;
+  if (route === 'dlt') {
+    if (!env.FAST2SMS_SENDER_ID || !env.FAST2SMS_MESSAGE_ID) {
+      throw new Error('FAST2SMS_SENDER_ID and FAST2SMS_MESSAGE_ID are required for route dlt');
+    }
+    payload = { route: 'dlt', sender_id: env.FAST2SMS_SENDER_ID, message: env.FAST2SMS_MESSAGE_ID,
+                variables_values: otp, numbers: phone };
+  } else {
+    // Fast2SMS sends this as "Your OTP: 123456". The OTP must be numeric.
+    payload = { route: 'otp', variables_values: otp, numbers: phone };
   }
-  // Adjust URL, headers and body to match your provider's API documentation.
-  const res = await fetch(env.SMS_API_URL, {
+
+  const res = await fetch('https://www.fast2sms.com/dev/bulkV2', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${env.SMS_API_KEY}` },
-    body: JSON.stringify({
-      to: '91' + phone,
-      message: `Your ConFixed dealer login OTP is ${otp}. It is valid for 5 minutes. Do not share it.`,
-    }),
+    // Fast2SMS wants the bare key in the "authorization" header (no "Bearer ").
+    headers: { authorization: apiKey, 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
   });
-  if (!res.ok) throw new Error('SMS provider error ' + res.status);
+  const text = await res.text();
+  let data = {};
+  try { data = JSON.parse(text); } catch (e) { /* not JSON */ }
+
+  // Fast2SMS can answer HTTP 200 with {"return": false}, so check the body, not only the status.
+  if (!res.ok || data.return !== true) {
+    const reason = Array.isArray(data.message) ? data.message.join(' ') : (data.message || text);
+    throw new Error(`Fast2SMS rejected the request (HTTP ${res.status}, code ${data.status_code ?? 'n/a'}): ${String(reason).slice(0, 200)}`);
+  }
   return {};
 }
-
 
 // POST /api/register
 // Body: { name, phone, shopName, address, password }
@@ -201,18 +227,23 @@ async function handleLogin({ request, env }) {
   const body = await readJson(request);
   if (!body) return json({ error: 'Invalid request.' }, 400);
 
-  const dealerId = clean(body.dealerId, 20).toUpperCase();
+  // Dealers can log in with their mobile number OR their Dealer ID.
+  const loginId = clean(String(body.dealerId ?? body.login ?? ''), 30);
+  const loginPhone = normalizePhone(loginId);
   const password = typeof body.password === 'string' ? body.password.slice(0, 100) : '';
-  const BAD = () => json({ error: 'Invalid Dealer ID or password.' }, 401);
-  if (!dealerId || !password) return BAD();
+  const BAD = () => json({ error: 'Invalid mobile number / Dealer ID or password.' }, 401);
+  if (!loginId || !password) return BAD();
 
   const now = Date.now();
-  const dealer = await env.DB.prepare('SELECT * FROM dealers WHERE dealer_id = ?').bind(dealerId).first();
+  const dealer = loginPhone
+    ? await env.DB.prepare('SELECT * FROM dealers WHERE phone = ?').bind(loginPhone).first()
+    : await env.DB.prepare('SELECT * FROM dealers WHERE dealer_id = ?').bind(loginId.toUpperCase()).first();
 
   if (!dealer) {
-    await hashPassword(password); // keep response time similar for unknown IDs
+    await hashPassword(password); // keep response time similar for unknown accounts
     return BAD();
   }
+  const dealerId = dealer.dealer_id;
   if (dealer.locked_until > now) {
     return json({ error: 'Too many failed attempts. Try again in a few minutes.' }, 429);
   }
@@ -259,8 +290,11 @@ async function handleLogin({ request, env }) {
   try {
     sent = await sendOtp(env, dealer.phone, otp);
   } catch (e) {
-    console.error('OTP send failed', e && e.message);
-    return json({ error: 'Could not send OTP. Please try again.' }, 502);
+    console.error('OTP send failed:', e && e.message);
+    const out502 = { error: 'Could not send OTP. Please try again.' };
+    // Temporary debugging aid: set OTP_DEBUG=true to see the real reason on screen.
+    if (env.OTP_DEBUG === 'true') out502.detail = String((e && e.message) || e).slice(0, 300);
+    return json(out502, 502);
   }
 
   const out = {
@@ -356,12 +390,16 @@ async function handleLogout({ request, env }) {
 // GET /api/admin/dealers?status=pending   (pending | active | rejected | suspended | all)
 async function adminList({ request, env }) {
   if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
-  const status = new URL(request.url).searchParams.get('status') || 'pending';
-  const cols = 'dealer_id, name, phone, shop_name, address, status, created_at, approved_at';
-  const q = status === 'all'
-    ? env.DB.prepare(`SELECT ${cols} FROM dealers ORDER BY created_at DESC LIMIT 200`)
-    : env.DB.prepare(`SELECT ${cols} FROM dealers WHERE status = ? ORDER BY created_at DESC LIMIT 200`).bind(status);
-  const { results } = await q.all();
+  const sp = new URL(request.url).searchParams;
+  const status = sp.get('status') || 'pending';
+  const q = '%' + clean(sp.get('q') || '', 40).replace(/[%_]/g, '') + '%';
+  const { results } = await env.DB.prepare(
+    `SELECT d.dealer_id, d.name, d.phone, d.shop_name, d.address, d.status, d.created_at, d.approved_at,
+       COALESCE((SELECT SUM(points) FROM points_ledger l WHERE l.dealer_id = d.dealer_id), 0) AS balance,
+       COALESCE((SELECT SUM(points) FROM points_ledger l WHERE l.dealer_id = d.dealer_id AND l.type = 'scan'), 0) AS lifetime
+     FROM dealers d WHERE (?1 = 'all' OR d.status = ?1)
+       AND (d.name LIKE ?2 OR d.phone LIKE ?2 OR d.shop_name LIKE ?2 OR d.dealer_id LIKE ?2)
+     ORDER BY d.created_at DESC LIMIT 300`).bind(status, q).all();
   return json({ dealers: results });
 }
 
@@ -391,6 +429,822 @@ async function adminAction({ request, env }) {
 }
 
 
+// ================= Rewards: coupons, points, milestones, redemptions =================
+// Tables are created automatically on first use (no manual SQL needed).
+const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; // no 0/O/1/I/L
+const REDEEM_MIN = { cash: 500, bill_adjustment: 200, gift_card: 500 }; // minimum points per request (change freely)
+const pointValue = (env) => (Number(env.POINT_VALUE_INR) > 0 ? Number(env.POINT_VALUE_INR) : 1); // Rs per point
+const claimDeducts = (env) => env.MILESTONE_CLAIM_DEDUCTS !== 'false'; // claiming a milestone costs its points unless set to 'false'
+let rewardsReady = false;
+
+async function ensureRewards(env) {
+  if (rewardsReady) return;
+  const T = [
+    `CREATE TABLE IF NOT EXISTS products (id INTEGER PRIMARY KEY AUTOINCREMENT, sku TEXT NOT NULL UNIQUE, name TEXT NOT NULL, points INTEGER NOT NULL CHECK (points > 0), active INTEGER NOT NULL DEFAULT 1)`,
+    `CREATE TABLE IF NOT EXISTS coupons (id INTEGER PRIMARY KEY AUTOINCREMENT, code_hash TEXT NOT NULL UNIQUE, code_hint TEXT NOT NULL, product_id INTEGER NOT NULL, points INTEGER NOT NULL, batch TEXT, status TEXT NOT NULL DEFAULT 'unused' CHECK (status IN ('unused','used','void')), used_by TEXT, used_at INTEGER, claim_id TEXT, created_at INTEGER NOT NULL)`,
+    `CREATE INDEX IF NOT EXISTS idx_coupons_claim ON coupons(claim_id)`,
+    `CREATE TABLE IF NOT EXISTS points_ledger (id INTEGER PRIMARY KEY AUTOINCREMENT, dealer_id TEXT NOT NULL, points INTEGER NOT NULL, type TEXT NOT NULL CHECK (type IN ('scan','redeem','refund','adjust')), ref TEXT, note TEXT, created_at INTEGER NOT NULL)`,
+    `CREATE INDEX IF NOT EXISTS idx_ledger_dealer ON points_ledger(dealer_id, created_at)`,
+    `CREATE TABLE IF NOT EXISTS redemptions (id TEXT PRIMARY KEY, dealer_id TEXT NOT NULL, type TEXT NOT NULL CHECK (type IN ('cash','bill_adjustment','gift_card')), points INTEGER NOT NULL, amount_inr REAL NOT NULL, note TEXT, status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','rejected')), admin_note TEXT, created_at INTEGER NOT NULL, processed_at INTEGER)`,
+    `CREATE TABLE IF NOT EXISTS milestones (id INTEGER PRIMARY KEY AUTOINCREMENT, points INTEGER NOT NULL UNIQUE, title TEXT NOT NULL, description TEXT)`,
+    `CREATE TABLE IF NOT EXISTS achievements (dealer_id TEXT NOT NULL, milestone_id INTEGER NOT NULL, unlocked_at INTEGER NOT NULL, PRIMARY KEY (dealer_id, milestone_id))`,
+    `CREATE TABLE IF NOT EXISTS milestone_claims (dealer_id TEXT NOT NULL, milestone_id INTEGER NOT NULL, points INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','fulfilled','rejected')), admin_note TEXT, created_at INTEGER NOT NULL, processed_at INTEGER, PRIMARY KEY (dealer_id, milestone_id))`,
+    `CREATE TABLE IF NOT EXISTS scan_limits (dealer_id TEXT PRIMARY KEY, fails INTEGER NOT NULL, window_start INTEGER NOT NULL, locked_until INTEGER NOT NULL DEFAULT 0)`,
+    `CREATE TABLE IF NOT EXISTS app_meta (k TEXT PRIMARY KEY, v TEXT)`,
+    `CREATE TABLE IF NOT EXISTS email_log (id INTEGER PRIMARY KEY AUTOINCREMENT, recipients TEXT NOT NULL, subject TEXT NOT NULL, status TEXT NOT NULL, detail TEXT, created_at INTEGER NOT NULL)`,
+    `CREATE TABLE IF NOT EXISTS site_content (k TEXT PRIMARY KEY, v TEXT NOT NULL, updated_at INTEGER NOT NULL)`,
+    `CREATE TABLE IF NOT EXISTS product_images (id TEXT PRIMARY KEY, mime TEXT NOT NULL, data TEXT NOT NULL, created_at INTEGER NOT NULL)`,
+  ];
+  await env.DB.batch(T.map((q) => env.DB.prepare(q)));
+  // Website-content columns on products (added to existing databases automatically)
+  const have = (await env.DB.prepare('PRAGMA table_info(products)').all()).results.map((r) => r.name);
+  const want = { published: 'INTEGER NOT NULL DEFAULT 0', category: 'TEXT', description: 'TEXT', price: 'TEXT', image_id: 'TEXT', sort_order: 'INTEGER NOT NULL DEFAULT 0' };
+  for (const [col, def] of Object.entries(want)) {
+    if (!have.includes(col)) await env.DB.prepare(`ALTER TABLE products ADD COLUMN ${col} ${def}`).run();
+  }
+  const cHave = (await env.DB.prepare('PRAGMA table_info(coupons)').all()).results.map((r) => r.name);
+  if (!cHave.includes('prize_inr')) await env.DB.prepare('ALTER TABLE coupons ADD COLUMN prize_inr INTEGER NOT NULL DEFAULT 0').run();
+  const seed = await env.DB.prepare("INSERT OR IGNORE INTO app_meta (k, v) VALUES ('milestones_seeded', '1')").run();
+  if (seed.meta.changes) {
+    await env.DB.batch([
+      env.DB.prepare("INSERT OR IGNORE INTO milestones (points, title, description) VALUES (1000, 'ConFixed T-Shirt', 'Free ConFixed branded T-shirt')"),
+      env.DB.prepare("INSERT OR IGNORE INTO milestones (points, title, description) VALUES (5000, 'Dealer Tour', 'Sponsored ConFixed dealer tour')"),
+    ]);
+  }
+  rewardsReady = true;
+}
+
+async function authDealer(request, env) {
+  const token = getCookie(request, 'cf_dealer');
+  if (!token) return null;
+  return env.DB.prepare(
+    `SELECT d.dealer_id, d.name, d.shop_name FROM sessions s JOIN dealers d ON d.dealer_id = s.dealer_id
+     WHERE s.token_hash = ? AND s.expires_at > ? AND d.status = 'active'`)
+    .bind(await sha256Hex(token), Date.now()).first();
+}
+
+function normalizeCode(v) {
+  const c = String(v ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  return c.length === 12 && [...c].every((ch) => CODE_CHARS.includes(ch)) ? c : null;
+}
+const couponHash = (env, code) => hmacHex(env.COUPON_SECRET || env.OTP_SECRET, 'coupon:' + code);
+
+function newCouponCode() {
+  let s = '';
+  for (let i = 0; i < 12; i++) s += CODE_CHARS[randomInt(CODE_CHARS.length)];
+  return `${s.slice(0, 4)}-${s.slice(4, 8)}-${s.slice(8)}`;
+}
+
+// balance = spendable points; lifetime = total ever earned by scanning (drives milestones)
+async function totals(env, dealerId) {
+  const r = await env.DB.prepare(
+    `SELECT COALESCE(SUM(points),0) AS balance,
+            COALESCE(SUM(CASE WHEN type='scan' THEN points ELSE 0 END),0) AS lifetime
+     FROM points_ledger WHERE dealer_id = ?`).bind(dealerId).first();
+  return { balance: r.balance, lifetime: r.lifetime };
+}
+
+// Unlocks every milestone the dealer has reached and returns the newly unlocked ones.
+async function syncAchievements(env, dealerId, lifetime) {
+  const { results } = await env.DB.prepare(
+    `SELECT m.id, m.points, m.title, m.description FROM milestones m
+     WHERE m.points <= ? AND NOT EXISTS (SELECT 1 FROM achievements a WHERE a.dealer_id = ? AND a.milestone_id = m.id)
+     ORDER BY m.points`).bind(lifetime, dealerId).all();
+  if (results.length) {
+    await env.DB.batch(results.map((m) =>
+      env.DB.prepare('INSERT OR IGNORE INTO achievements (dealer_id, milestone_id, unlocked_at) VALUES (?, ?, ?)')
+        .bind(dealerId, m.id, Date.now())));
+  }
+  return results;
+}
+
+// POST /api/rewards/scan  { code }
+async function handleScan({ request, env }) {
+  const dealer = await authDealer(request, env);
+  if (!dealer) return json({ error: 'Please log in.' }, 401);
+  if (!(env.COUPON_SECRET || env.OTP_SECRET)) return json({ error: 'Server is not configured.' }, 500);
+  const body = await readJson(request);
+  const now = Date.now();
+
+  const lim = await env.DB.prepare('SELECT locked_until FROM scan_limits WHERE dealer_id = ?').bind(dealer.dealer_id).first();
+  if (lim && lim.locked_until > now) return json({ error: 'Too many invalid attempts. Please try again later.' }, 429);
+
+  const invalid = async () => { // 8 wrong codes within 10 minutes locks scanning for 30 minutes
+    await env.DB.prepare(
+      `INSERT INTO scan_limits (dealer_id, fails, window_start, locked_until) VALUES (?1, 1, ?2, 0)
+       ON CONFLICT(dealer_id) DO UPDATE SET
+         fails = CASE WHEN ?2 - window_start > 600000 THEN 1 ELSE fails + 1 END,
+         window_start = CASE WHEN ?2 - window_start > 600000 THEN ?2 ELSE window_start END,
+         locked_until = CASE WHEN (CASE WHEN ?2 - window_start > 600000 THEN 1 ELSE fails + 1 END) >= 8 THEN ?3 ELSE locked_until END`)
+      .bind(dealer.dealer_id, now, now + 30 * 60000).run();
+    return json({ error: 'Invalid coupon code.' }, 400);
+  };
+
+  const code = normalizeCode(body && body.code);
+  if (!code) return invalid();
+  const hash = await couponHash(env, code);
+  const c = await env.DB.prepare(
+    'SELECT c.status, c.points, c.prize_inr, p.name FROM coupons c JOIN products p ON p.id = c.product_id WHERE c.code_hash = ?')
+    .bind(hash).first();
+  if (!c) return invalid();
+  if (c.status === 'used') return json({ error: 'This coupon has already been used.' }, 409);
+  if (c.status !== 'unused') return json({ error: 'This coupon is not valid.' }, 400);
+
+  // Claim + credit in ONE atomic batch: the ledger row is only written if this request won the claim.
+  const claim = randomHex(12);
+  const r = await env.DB.batch([
+    env.DB.prepare(`UPDATE coupons SET status='used', used_by=?, used_at=?, claim_id=? WHERE code_hash=? AND status='unused'`)
+      .bind(dealer.dealer_id, now, claim, hash),
+    env.DB.prepare(`INSERT INTO points_ledger (dealer_id, points, type, ref, note, created_at)
+                    SELECT ?, c.points, 'scan', ?, ?, ? FROM coupons c WHERE c.claim_id = ?`)
+      .bind(dealer.dealer_id, claim, c.name, now, claim),
+  ]);
+  if (!r[0].meta.changes) return json({ error: 'This coupon has already been used.' }, 409);
+
+  const t = await totals(env, dealer.dealer_id);
+  const unlocked = await syncAchievements(env, dealer.dealer_id, t.lifetime);
+  return json({ success: true, product: c.name, points: c.points, prizeInr: c.prize_inr || 0, ...t, unlocked });
+}
+
+// GET /api/rewards/summary
+async function handleSummary({ request, env }) {
+  const dealer = await authDealer(request, env);
+  if (!dealer) return json({ error: 'Please log in.' }, 401);
+  const id = dealer.dealer_id;
+  const t = await totals(env, id);
+  const fresh = await syncAchievements(env, id, t.lifetime);
+  const [ms, hist, reds] = await Promise.all([
+    env.DB.prepare(`SELECT m.id, m.points, m.title, m.description, a.unlocked_at, c.status AS claim_status FROM milestones m
+                    LEFT JOIN achievements a ON a.milestone_id = m.id AND a.dealer_id = ?1
+                    LEFT JOIN milestone_claims c ON c.milestone_id = m.id AND c.dealer_id = ?1 ORDER BY m.points`).bind(id).all(),
+    env.DB.prepare('SELECT points, type, note, created_at FROM points_ledger WHERE dealer_id = ? ORDER BY id DESC LIMIT 15').bind(id).all(),
+    env.DB.prepare('SELECT id, type, points, amount_inr, status, admin_note, created_at FROM redemptions WHERE dealer_id = ? ORDER BY created_at DESC LIMIT 10').bind(id).all(),
+  ]);
+  return json({
+    dealer: { dealerId: id, name: dealer.name, shopName: dealer.shop_name }, ...t,
+    milestones: ms.results, newlyUnlocked: fresh.map((m) => m.id),
+    history: hist.results, redemptions: reds.results,
+    rules: { minPoints: REDEEM_MIN, pointValueInr: pointValue(env), milestoneClaimDeducts: claimDeducts(env) },
+  });
+}
+
+// POST /api/rewards/redeem  { type: cash|bill_adjustment|gift_card, points, note }
+async function handleRedeem({ request, env }) {
+  const dealer = await authDealer(request, env);
+  if (!dealer) return json({ error: 'Please log in.' }, 401);
+  const body = (await readJson(request)) || {};
+  const type = String(body.type);
+  const points = Number(body.points);
+  const note = clean(body.note, 200);
+  if (!REDEEM_MIN[type]) return json({ error: 'Choose a redemption type.' }, 400);
+  if (!Number.isInteger(points) || points < REDEEM_MIN[type] || points > 1000000) {
+    return json({ error: `Minimum for this option is ${REDEEM_MIN[type]} points.` }, 400);
+  }
+  if (note.length < 3) return json({ error: 'Add details (UPI ID / bill number / gift card preference).' }, 400);
+
+  const id = 'RD-' + randomHex(4).toUpperCase();
+  const now = Date.now();
+  const amount = Math.round(points * pointValue(env) * 100) / 100;
+  // Deduct + create request atomically; the deduction only happens if the balance is enough.
+  const r = await env.DB.batch([
+    env.DB.prepare(`INSERT INTO points_ledger (dealer_id, points, type, ref, note, created_at)
+                    SELECT ?, ?, 'redeem', ?, ?, ? WHERE (SELECT COALESCE(SUM(points),0) FROM points_ledger WHERE dealer_id = ?) >= ?`)
+      .bind(dealer.dealer_id, -points, id, type, now, dealer.dealer_id, points),
+    env.DB.prepare(`INSERT INTO redemptions (id, dealer_id, type, points, amount_inr, note, status, created_at)
+                    SELECT ?, ?, ?, ?, ?, ?, 'pending', ? WHERE EXISTS (SELECT 1 FROM points_ledger WHERE ref = ? AND type = 'redeem')`)
+      .bind(id, dealer.dealer_id, type, points, amount, note, now, id),
+  ]);
+  if (!r[1].meta.changes) return json({ error: 'Not enough points.' }, 400);
+  return json({ success: true, id, amountInr: amount, ...(await totals(env, dealer.dealer_id)) }, 201);
+}
+
+// ---------- Admin (Bearer ADMIN_TOKEN) ----------
+// ---------- Product CMS (admin) ----------
+const slugSku = (v) => String(v).toUpperCase().replace(/^CONFIXED\s+/, '').replace(/[^A-Z0-9_]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 30);
+
+// GET /api/admin/products -> every product with its website fields and coupon counts
+async function adminProductsList({ request, env }) {
+  if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
+  const { results } = await env.DB.prepare(
+    `SELECT p.id, p.sku, p.name, p.points, p.active, p.published, p.category, p.description, p.price, p.image_id, p.sort_order,
+            (SELECT COUNT(*) FROM coupons c WHERE c.product_id = p.id) AS total,
+            (SELECT COUNT(*) FROM coupons c WHERE c.product_id = p.id AND c.status = 'used') AS used
+     FROM products p ORDER BY p.sort_order, p.name`).all();
+  return json({ products: results });
+}
+// POST /api/admin/products { sku?, name, category, description, price, imageId, removeImage, published, active, points, sortOrder }
+// or { action:'delete', sku }.  Old coupons keep the points they were created with.
+async function adminProductSave({ request, env }) {
+  if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
+  const b = (await readJson(request)) || {};
+  if (b.action === 'delete') {
+    const p = await env.DB.prepare('SELECT id, (SELECT COUNT(*) FROM coupons WHERE product_id = products.id) AS n FROM products WHERE sku = ?')
+      .bind(clean(b.sku, 30).toUpperCase()).first();
+    if (!p) return json({ error: 'Product not found.' }, 404);
+    if (p.n > 0) return json({ error: 'This product already has coupons, so it cannot be deleted. Hide it from the website instead.' }, 409);
+    await env.DB.prepare('DELETE FROM products WHERE id = ?').bind(p.id).run();
+    return json({ success: true });
+  }
+  const name = clean(b.name, 100);
+  const sku = slugSku(clean(b.sku, 30) || name);
+  const active = b.active ? 1 : 0; // 1 = coupons / reward points enabled
+  let points = Number(b.points);
+  if (!active && !(Number.isInteger(points) && points >= 1)) points = 1;
+  if (name.length < 2 || !sku) return json({ error: 'Product name is required.' }, 400);
+  if (!Number.isInteger(points) || points < 1 || points > 100000) return json({ error: 'Reward points must be a whole number from 1 to 100000.' }, 400);
+  const order = Number.isInteger(Number(b.sortOrder)) ? Number(b.sortOrder) : 0;
+  const imageId = /^[a-f0-9]{24}$/.test(String(b.imageId || '')) ? b.imageId : null;
+  await env.DB.prepare(
+    `INSERT INTO products (sku, name, points, active, published, category, description, price, image_id, sort_order)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+     ON CONFLICT(sku) DO UPDATE SET name = excluded.name, points = excluded.points, active = excluded.active,
+       published = excluded.published, category = excluded.category, description = excluded.description,
+       price = excluded.price, sort_order = excluded.sort_order,
+       image_id = CASE WHEN ?11 = 1 THEN NULL ELSE COALESCE(excluded.image_id, products.image_id) END`)
+    .bind(sku, name, points, active, b.published === false ? 0 : 1, clean(b.category, 60),
+      String(b.description || '').trim().slice(0, 1000), clean(b.price, 40), imageId, order, b.removeImage ? 1 : 0).run();
+  // tidy up images nobody uses any more (only ones older than 1 hour, so a fresh upload is never lost)
+  await env.DB.prepare('DELETE FROM product_images WHERE created_at < ? AND id NOT IN (SELECT image_id FROM products WHERE image_id IS NOT NULL)')
+    .bind(Date.now() - 3600000).run();
+  return json({ success: true, sku });
+}
+// POST /api/admin/products/seed  -> one-click import of the current website product list
+const SEED = [
+  ['Wall Care and Paint', 'ConFixed PuttyMax', 'Wall putty for a smooth, even base before painting.'],
+  ['Wall Care and Paint', 'ConFixed PuttyAlpha', 'Wall putty for a clean, durable finish.'],
+  ['Wall Care and Paint', 'ConFixed CementPaint', 'Cement-based paint for exterior and rough surfaces.'],
+  ['Tile and Stone Fixing', 'TileBond- Pro', 'Tile adhesive for dependable everyday fixing.'],
+  ['Tile and Stone Fixing', 'Tilebond- Max', 'High-strength adhesive for demanding tile and stone work.'],
+  ['Tile and Stone Fixing', 'ConFixed TileGrout', 'Grout for neat, uniform tile joints.'],
+  ['Tile and Stone Fixing', 'ConFixed EpoGrout 3K', 'Three-component epoxy grout for durable joints.'],
+  ['Tile and Stone Fixing', 'ConFixed EpoGrout glow', 'Epoxy grout with a glow effect for decorative designs.'],
+  ['Waterproofing', 'ConFixed SBR Latex', 'Latex additive for waterproofing and bonding.'],
+  ['Waterproofing', 'ConFixed DampCare', 'Protection against dampness on walls.'],
+  ['Waterproofing', 'ConFixed RoofCoat', 'Waterproof coating for roofs and terraces.'],
+  ['Tile and Stone Care', 'ConFixed TileCare', 'Care product for tile cleaning and upkeep.'],
+  ['Tile and Stone Care', 'ConFixed StoneCare', 'Care product for natural stone surfaces.'],
+  ['Tools and Accessories', 'ConFixed NotchTrowel', 'Notched trowel for even adhesive spreading.'],
+  ['Tools and Accessories', 'ConFixed tile leveling wedges and clips', 'Leveling system for flat, lippage-free tiling.'],
+  ['Tools and Accessories', 'ConFixed RubberMallet', 'Rubber mallet for setting tiles without damage.'],
+  ['Tools and Accessories', 'ConFixed TileSpacer', 'Spacers for consistent joint widths.'],
+  ['Tools and Accessories', 'ConFixed PuttyScraper', 'Scraper for applying and finishing putty.'],
+];
+async function adminSeed({ request, env }) {
+  if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
+  const r = await env.DB.batch(SEED.map((x, i) => env.DB.prepare(
+    `INSERT OR IGNORE INTO products (sku, name, points, active, published, category, description, sort_order) VALUES (?, ?, 1, 0, 1, ?, ?, ?)`)
+    .bind(slugSku(x[1]), x[1], x[0], x[2], i)));
+  return json({ success: true, added: r.reduce((n, x) => n + x.meta.changes, 0) });
+}
+// POST /api/admin/upload-image { dataUrl }  (JPG/PNG/WebP, max ~400 KB; the dashboard shrinks photos automatically)
+async function adminUploadImage({ request, env }) {
+  if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
+  const b = await readJson(request, 700000);
+  const m = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/.exec(String((b && b.dataUrl) || ''));
+  if (!m) return json({ error: 'Upload a JPG, PNG or WebP image.' }, 400);
+  if (m[2].length > 550000) return json({ error: 'Image is too large (max about 400 KB).' }, 413);
+  const bytes = Uint8Array.from(atob(m[2]), (c) => c.charCodeAt(0));
+  const ok = (m[1] === 'image/jpeg' && bytes[0] === 0xff && bytes[1] === 0xd8) ||
+    (m[1] === 'image/png' && bytes[0] === 0x89 && bytes[1] === 0x50) ||
+    (m[1] === 'image/webp' && bytes[0] === 0x52 && bytes[8] === 0x57);
+  if (!ok) return json({ error: 'That file is not a valid image.' }, 400);
+  const id = randomHex(12);
+  await env.DB.prepare('INSERT INTO product_images (id, mime, data, created_at) VALUES (?, ?, ?, ?)').bind(id, m[1], m[2], Date.now()).run();
+  return json({ success: true, id, url: '/api/image?id=' + id });
+}
+
+// ---------- Public: website product list + images ----------
+// GET /api/catalog
+async function handleCatalog({ env }) {
+  const { results } = await env.DB.prepare(
+    'SELECT sku, name, category, description, price, image_id FROM products WHERE published = 1 ORDER BY sort_order, name').all();
+  return json({ products: results.map((p) => ({
+    sku: p.sku, name: p.name, category: p.category || '', description: p.description || '', price: p.price || '',
+    image: p.image_id ? '/api/image?id=' + p.image_id : null })) }, 200, { 'Cache-Control': 'public, max-age=60' });
+}
+// GET /api/image?id=...
+async function handleImage({ request, env }) {
+  const id = new URL(request.url).searchParams.get('id') || '';
+  const r = /^[a-f0-9]{24}$/.test(id) ? await env.DB.prepare('SELECT mime, data FROM product_images WHERE id = ?').bind(id).first() : null;
+  if (!r) return json({ error: 'Not found.' }, 404);
+  return new Response(Uint8Array.from(atob(r.data), (c) => c.charCodeAt(0)), {
+    headers: { 'Content-Type': r.mime, 'Cache-Control': 'public, max-age=31536000, immutable', 'X-Content-Type-Options': 'nosniff' } });
+}
+
+// ---------- Overview, coupon batches (admin) ----------
+async function adminOverview({ request, env }) {
+  if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
+  const IST = 330 * 60000, today = Math.floor((Date.now() + IST) / 86400000) * 86400000 - IST;
+  const one = (sql, ...b) => env.DB.prepare(sql).bind(...b).first();
+  const [d, r, c, cp, t] = await Promise.all([
+    one(`SELECT COUNT(*) AS total, COALESCE(SUM(status='pending'),0) AS pending, COALESCE(SUM(status='active'),0) AS active FROM dealers`),
+    one(`SELECT COUNT(*) AS n, COALESCE(SUM(amount_inr),0) AS inr FROM redemptions WHERE status = 'pending'`),
+    one(`SELECT COUNT(*) AS n FROM milestone_claims WHERE status = 'pending'`),
+    one(`SELECT COUNT(*) AS total, COALESCE(SUM(status='used'),0) AS used FROM coupons`),
+    one(`SELECT COUNT(*) AS scans, COALESCE(SUM(points),0) AS pts FROM points_ledger WHERE type = 'scan' AND created_at >= ?`, today),
+  ]);
+  return json({ dealers: d, pendingRedemptions: r, pendingClaims: c.n, coupons: cp, today: t });
+}
+async function adminBatches({ request, env }) {
+  if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
+  const { results } = await env.DB.prepare(
+    `SELECT c.batch, p.name AS product, p.sku, COUNT(*) AS total, SUM(c.status = 'used') AS used, SUM(c.prize_inr) AS prize_total, MIN(c.created_at) AS created_at
+     FROM coupons c JOIN products p ON p.id = c.product_id GROUP BY c.batch, c.product_id ORDER BY MIN(c.created_at) DESC LIMIT 60`).all();
+  return json({ batches: results });
+}
+
+// ---------- Reports (admin): day / month / year, all dealers or one dealer ----------
+// GET /api/admin/report?period=day|month|year&date=YYYY-MM-DD|YYYY-MM|YYYY&dealer=CF-XXXXXX|all   (Indian time)
+async function adminReport({ request, env }) {
+  if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
+  const IST = 330 * 60000, sp = new URL(request.url).searchParams;
+  const period = ['day', 'month', 'year'].includes(sp.get('period')) ? sp.get('period') : 'month';
+  let date = sp.get('date') || '';
+  const okDate = { day: /^\d{4}-\d{2}-\d{2}$/, month: /^\d{4}-(0[1-9]|1[0-2])$/, year: /^\d{4}$/ }[period];
+  if (!okDate.test(date)) date = new Date(Date.now() + IST).toISOString().slice(0, { day: 10, month: 7, year: 4 }[period]);
+  const [y, m = 1, d = 1] = date.split('-').map(Number);
+  const start = period === 'year' ? Date.UTC(y, 0, 1) - IST : period === 'month' ? Date.UTC(y, m - 1, 1) - IST : Date.UTC(y, m - 1, d) - IST;
+  const end = period === 'year' ? Date.UTC(y + 1, 0, 1) - IST : period === 'month' ? Date.UTC(y, m, 1) - IST : start + 86400000;
+  const dealerParam = clean(sp.get('dealer') || '', 20).toUpperCase();
+  const dl = dealerParam && dealerParam !== 'ALL' ? dealerParam : null;
+  const fmt = { day: '%H', month: '%Y-%m-%d', year: '%Y-%m' }[period];
+  const bucket = `strftime('${fmt}', (created_at + 19800000) / 1000, 'unixepoch')`;
+  const F = '(?3 IS NULL OR dealer_id = ?3)', W = 'created_at >= ?1 AND created_at < ?2';
+  const q = (sql) => env.DB.prepare(sql).bind(start, end, dl).all();
+  const [earn, red, gift, dlr, sEarn, sRed, prz] = await Promise.all([
+    q(`SELECT dealer_id, COUNT(*) AS n, SUM(points) AS pts FROM points_ledger WHERE type = 'scan' AND ${W} AND ${F} GROUP BY dealer_id`),
+    q(`SELECT dealer_id, type, status, COUNT(*) AS n, SUM(points) AS pts, SUM(amount_inr) AS inr FROM redemptions WHERE ${W} AND ${F} GROUP BY dealer_id, type, status`),
+    q(`SELECT c.dealer_id, m.title, c.status, COUNT(*) AS n, SUM(c.points) AS pts FROM milestone_claims c JOIN milestones m ON m.id = c.milestone_id
+       WHERE c.created_at >= ?1 AND c.created_at < ?2 AND (?3 IS NULL OR c.dealer_id = ?3) GROUP BY c.dealer_id, m.title, c.status`),
+    env.DB.prepare('SELECT dealer_id, name, shop_name, phone FROM dealers WHERE (?1 IS NULL OR dealer_id = ?1)').bind(dl).all(),
+    q(`SELECT ${bucket} AS b, COUNT(*) AS scans, SUM(points) AS earned FROM points_ledger WHERE type = 'scan' AND ${W} AND ${F} GROUP BY b`),
+    q(`SELECT ${bucket} AS b, SUM(CASE WHEN status = 'approved' THEN amount_inr ELSE 0 END) AS paid, SUM(points) AS pts FROM redemptions WHERE status != 'rejected' AND ${W} AND ${F} GROUP BY b`),
+    env.DB.prepare(`SELECT used_by AS dealer_id, SUM(prize_inr) AS inr FROM coupons WHERE status = 'used' AND used_at >= ?1 AND used_at < ?2 AND (?3 IS NULL OR used_by = ?3) GROUP BY used_by`).bind(start, end, dl).all(),
+  ]);
+  const info = {}; dlr.results.forEach((x) => { info[x.dealer_id] = x; });
+  const D = {};
+  const row = (id) => (D[id] ||= { dealerId: id, name: (info[id] || {}).name || '', shop: (info[id] || {}).shop_name || '', phone: (info[id] || {}).phone || '',
+    coupons: 0, pointsEarned: 0, pointsRedeemed: 0, moneyUsedInr: 0, moneyPendingInr: 0, gifts: 0, giftPoints: 0, scratchPrizesInr: 0 });
+  const T = { couponsScanned: 0, pointsEarned: 0, pointsRedeemed: 0, moneyUsedInr: 0, moneyPendingInr: 0, giftsClaimed: 0, giftPoints: 0, scratchPrizesInr: 0 };
+  const blank = () => ({ requests: 0, points: 0, paidInr: 0, pendingInr: 0 });
+  const settlement = { cash: blank(), gift: blank() }, byType = {}, byGift = {};
+  earn.results.forEach((e) => { const r = row(e.dealer_id); r.coupons += e.n; r.pointsEarned += e.pts; T.couponsScanned += e.n; T.pointsEarned += e.pts; });
+  prz.results.forEach((x) => { const r = row(x.dealer_id); r.scratchPrizesInr += x.inr || 0; T.scratchPrizesInr += x.inr || 0; });
+  red.results.forEach((x) => {
+    if (x.status === 'rejected') return; // refunded
+    const r = row(x.dealer_id), paid = x.status === 'approved';
+    r.pointsRedeemed += x.pts; T.pointsRedeemed += x.pts;
+    if (paid) { r.moneyUsedInr += x.inr; T.moneyUsedInr += x.inr; } else { r.moneyPendingInr += x.inr; T.moneyPendingInr += x.inr; }
+    const t = (byType[x.type] ||= blank()), g = x.type === 'gift_card' ? settlement.gift : settlement.cash; // cash = cash + bill adjustment
+    [t, g].forEach((o) => { o.requests += x.n; o.points += x.pts; if (paid) o.paidInr += x.inr; else o.pendingInr += x.inr; });
+  });
+  gift.results.forEach((g) => {
+    if (g.status === 'rejected') return;
+    const r = row(g.dealer_id); r.gifts += g.n; r.giftPoints += g.pts; T.giftsClaimed += g.n; T.giftPoints += g.pts;
+    settlement.gift.requests += g.n; settlement.gift.points += g.pts; // milestone gifts have points but no rupee value
+    const m = (byGift[g.title] ||= { title: g.title, claimed: 0, fulfilled: 0, pending: 0, points: 0 });
+    m.claimed += g.n; m.points += g.pts; if (g.status === 'fulfilled') m.fulfilled += g.n; else m.pending += g.n;
+  });
+  const S = {};
+  sEarn.results.forEach((x) => { (S[x.b] ||= { bucket: x.b, scans: 0, earned: 0, paidInr: 0, redeemedPoints: 0 }); S[x.b].scans = x.scans; S[x.b].earned = x.earned; });
+  sRed.results.forEach((x) => { (S[x.b] ||= { bucket: x.b, scans: 0, earned: 0, paidInr: 0, redeemedPoints: 0 }); S[x.b].paidInr = x.paid; S[x.b].redeemedPoints = x.pts; });
+  const dealers = Object.values(D).sort((a, b) => b.pointsEarned - a.pointsEarned);
+  return json({ period, date, dealer: dl, dealerName: dl && info[dl] ? info[dl].name : null,
+    totals: { ...T, activeDealers: dealers.length }, settlement, redemptionsByType: byType,
+    gifts: Object.values(byGift), series: Object.values(S).sort((a, b) => a.bucket.localeCompare(b.bucket)), dealers });
+}
+
+// ---------- Custom email (admin, CMS module) ----------
+// Needs secrets EMAIL_API_KEY (Resend) and EMAIL_FROM, e.g.  ConFixed <info@yourdomain.com>
+const esc = (v) => String(v).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+function emailHtml(msg) {
+  const body = msg.split(/\n{2,}/).map((p) => `<p style="margin:0 0 14px">${esc(p).replace(/\n/g, '<br>')}</p>`).join('');
+  return `<div style="font-family:Segoe UI,Arial,sans-serif;background:#f4f8f8;padding:20px"><div style="max-width:560px;margin:auto;background:#fff;border-radius:8px;overflow:hidden;border-top:4px solid #009999">
+<div style="padding:16px 22px;font:bold 20px Georgia,serif"><span style="background:#009999;color:#fff;padding:2px 8px">CON</span>Fixed</div>
+<div style="padding:6px 22px 18px;color:#222;line-height:1.6">${body}</div>
+<div style="padding:12px 22px;background:#111;color:#bbb;font-size:12px">ConFixed Buildochem &middot; Build Stronger, Finish Better</div></div></div>`;
+}
+async function adminEmailSend({ request, env }) {
+  if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
+  if (!env.EMAIL_API_KEY || !env.EMAIL_FROM) return json({ error: 'Email is not set up yet. Add the secrets EMAIL_API_KEY and EMAIL_FROM in Cloudflare.' }, 503);
+  const b = (await readJson(request, 60000)) || {};
+  const valid = /^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/;
+  const to = [...new Set((Array.isArray(b.to) ? b.to : String(b.to || '').split(/[\s,;]+/)).map((x) => String(x).trim()).filter(Boolean))];
+  const subject = clean(b.subject, 150), message = String(b.message || '').trim().slice(0, 5000);
+  if (!to.length || to.length > 50 || !to.every((x) => valid.test(x))) return json({ error: 'Enter 1 to 50 valid email addresses.' }, 400);
+  if (!subject || !message) return json({ error: 'Subject and message are required.' }, 400);
+  const replyTo = valid.test(String(b.replyTo || '')) ? b.replyTo : env.EMAIL_REPLY_TO;
+  let ok = false, detail = '';
+  try {
+    const res = await fetch('https://api.resend.com/emails', {
+      method: 'POST', headers: { Authorization: `Bearer ${env.EMAIL_API_KEY}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ from: env.EMAIL_FROM, to, subject, html: emailHtml(message), text: message, ...(replyTo ? { reply_to: replyTo } : {}) }) });
+    const data = await res.json().catch(() => ({}));
+    ok = res.ok && !!data.id; detail = ok ? data.id : String(data.message || 'HTTP ' + res.status).slice(0, 200);
+  } catch (e) { detail = 'Could not reach the email service.'; }
+  await env.DB.prepare('INSERT INTO email_log (recipients, subject, status, detail, created_at) VALUES (?, ?, ?, ?, ?)')
+    .bind(to.join(', ').slice(0, 500), subject, ok ? 'sent' : 'failed', detail, Date.now()).run();
+  return ok ? json({ success: true, sent: to.length }) : json({ error: 'Email was not sent: ' + detail }, 502);
+}
+async function adminEmailLog({ request, env }) {
+  if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
+  return json({ emails: (await env.DB.prepare('SELECT recipients, subject, status, detail, created_at FROM email_log ORDER BY id DESC LIMIT 50').all()).results });
+}
+
+// POST /api/admin/coupons/generate { sku, quantity (1-500), batch } -> codes are shown ONCE
+async function adminGenerate({ request, env }) {
+  if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
+  if (!(env.COUPON_SECRET || env.OTP_SECRET)) return json({ error: 'Server is not configured.' }, 500);
+  const b = (await readJson(request)) || {};
+  const qty = Number(b.quantity);
+  if (!Number.isInteger(qty) || qty < 1 || qty > 500) return json({ error: 'Quantity must be 1 to 500.' }, 400);
+  const p = await env.DB.prepare('SELECT id, sku, name, points FROM products WHERE sku = ? AND active = 1')
+    .bind(clean(b.sku, 30).toUpperCase()).first();
+  if (!p) return json({ error: 'Active product not found.' }, 404);
+  const batch = clean(b.batch, 40).replace(/[^\w -]/g, '') || new Date().toISOString().slice(0, 10);
+  const now = Date.now();
+  // Optional scratch prizes: b.prizes = [{ amount: 10..500, percent }]. The shares become EXACT counts for this
+  // batch (largest-remainder rounding), then the prizes are shuffled so their position on the sheets is unpredictable.
+  let prizeList = new Array(qty).fill(0), distribution = [];
+  if (Array.isArray(b.prizes) && b.prizes.length) {
+    const tiers = b.prizes.slice(0, 12).map((x) => ({ amount: Number(x && x.amount), percent: Number(x && x.percent) }));
+    if (!tiers.every((x) => Number.isInteger(x.amount) && x.amount >= 10 && x.amount <= 500 && Number.isFinite(x.percent) && x.percent >= 0)) {
+      return json({ error: 'Each prize must be a whole amount from 10 to 500 rupees with a share of 0 or more.' }, 400);
+    }
+    const sum = tiers.reduce((t, x) => t + x.percent, 0);
+    if (sum <= 0) return json({ error: 'The prize shares must add up to more than 0.' }, 400);
+    const raw = tiers.map((x) => (x.percent / sum) * qty), counts = raw.map(Math.floor);
+    let left = qty - counts.reduce((t, c) => t + c, 0);
+    raw.map((r, i) => [r - Math.floor(r), i]).sort((a, c) => c[0] - a[0]).forEach(([, i]) => { if (left > 0) { counts[i]++; left--; } });
+    prizeList = []; tiers.forEach((x, i) => { for (let k = 0; k < counts[i]; k++) prizeList.push(x.amount); });
+    for (let i = prizeList.length - 1; i > 0; i--) { const j = randomInt(i + 1); [prizeList[i], prizeList[j]] = [prizeList[j], prizeList[i]]; }
+    distribution = tiers.map((x, i) => ({ amount: x.amount, count: counts[i] })).filter((x) => x.count > 0);
+  }
+  const codes = [], stmts = [];
+  for (let i = 0; i < qty; i++) {
+    const code = newCouponCode();
+    codes.push(code);
+    stmts.push(env.DB.prepare(
+      'INSERT INTO coupons (code_hash, code_hint, product_id, points, batch, created_at, prize_inr) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .bind(await couponHash(env, code.replace(/-/g, '')), code.slice(-4), p.id, p.points, batch, now, prizeList[i]));
+  }
+  for (let i = 0; i < stmts.length; i += 50) await env.DB.batch(stmts.slice(i, i + 50));
+  return json({ success: true, product: p.name, sku: p.sku, points: p.points, batch, codes, prizes: prizeList,
+    prizeTotal: prizeList.reduce((t, x) => t + x, 0), distribution });
+}
+// GET /api/admin/redemptions?status=pending|approved|rejected|all
+async function adminRedemptionsList({ request, env }) {
+  if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
+  const status = new URL(request.url).searchParams.get('status') || 'pending';
+  const sql = `SELECT r.id, r.type, r.points, r.amount_inr, r.note, r.status, r.admin_note, r.created_at,
+                      d.dealer_id, d.name, d.shop_name, d.phone
+               FROM redemptions r JOIN dealers d ON d.dealer_id = r.dealer_id`;
+  const q = status === 'all'
+    ? env.DB.prepare(sql + ' ORDER BY r.created_at DESC LIMIT 200')
+    : env.DB.prepare(sql + ' WHERE r.status = ? ORDER BY r.created_at DESC LIMIT 200').bind(status);
+  return json({ redemptions: (await q.all()).results });
+}
+// POST /api/admin/redemptions { id, action: approve|reject, note }  (reject refunds the points)
+async function adminRedemptionAct({ request, env }) {
+  if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
+  const b = (await readJson(request)) || {};
+  const id = clean(b.id, 20), note = clean(b.note, 200), now = Date.now();
+  if (b.action === 'approve') {
+    const r = await env.DB.prepare(`UPDATE redemptions SET status='approved', admin_note=?, processed_at=? WHERE id=? AND status='pending'`)
+      .bind(note, now, id).run();
+    return r.meta.changes ? json({ success: true, id, status: 'approved' }) : json({ error: 'Not found or already processed.' }, 409);
+  }
+  if (b.action === 'reject') {
+    const r = await env.DB.batch([
+      env.DB.prepare(`UPDATE redemptions SET status='rejected', admin_note=?, processed_at=? WHERE id=? AND status='pending'`).bind(note, now, id),
+      env.DB.prepare(`INSERT INTO points_ledger (dealer_id, points, type, ref, note, created_at)
+                      SELECT r.dealer_id, r.points, 'refund', r.id, 'Redemption rejected', ? FROM redemptions r
+                      WHERE r.id = ? AND r.status = 'rejected'
+                        AND NOT EXISTS (SELECT 1 FROM points_ledger l WHERE l.ref = r.id AND l.type = 'refund')`).bind(now, id),
+    ]);
+    return r[0].meta.changes ? json({ success: true, id, status: 'rejected' }) : json({ error: 'Not found or already processed.' }, 409);
+  }
+  return json({ error: 'action must be approve or reject.' }, 400);
+}
+// GET /api/admin/milestones ; POST { points, title, description } or { action:'delete', id }
+async function adminMilestonesList({ request, env }) {
+  if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
+  return json({ milestones: (await env.DB.prepare('SELECT id, points, title, description FROM milestones ORDER BY points').all()).results });
+}
+async function adminMilestoneSave({ request, env }) {
+  if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
+  const b = (await readJson(request)) || {};
+  if (b.action === 'delete') {
+    const id = Number(b.id);
+    await env.DB.batch([
+      env.DB.prepare('DELETE FROM achievements WHERE milestone_id = ?').bind(id),
+      env.DB.prepare('DELETE FROM milestones WHERE id = ?').bind(id),
+    ]);
+    return json({ success: true });
+  }
+  const points = Number(b.points), title = clean(b.title, 80);
+  if (!Number.isInteger(points) || points < 1 || !title) return json({ error: 'points (whole number) and title are required.' }, 400);
+  await env.DB.prepare(
+    `INSERT INTO milestones (points, title, description) VALUES (?, ?, ?)
+     ON CONFLICT(points) DO UPDATE SET title = excluded.title, description = excluded.description`)
+    .bind(points, title, clean(b.description, 200)).run();
+  return json({ success: true });
+}
+
+
+// POST /api/rewards/claim { milestoneId }  -> deducts the milestone's points from the balance (unless MILESTONE_CLAIM_DEDUCTS=false)
+async function handleClaim({ request, env }) {
+  const dealer = await authDealer(request, env);
+  if (!dealer) return json({ error: 'Please log in.' }, 401);
+  const body = (await readJson(request)) || {};
+  const mid = Number(body.milestoneId);
+  if (!Number.isInteger(mid)) return json({ error: 'Choose a milestone.' }, 400);
+  const id = dealer.dealer_id, now = Date.now(), deduct = claimDeducts(env);
+
+  const before = await totals(env, id);
+  await syncAchievements(env, id, before.lifetime);
+
+  const stmts = [env.DB.prepare(
+    `INSERT INTO milestone_claims (dealer_id, milestone_id, points, status, created_at)
+     SELECT ?1, m.id, m.points, 'pending', ?2 FROM milestones m
+     WHERE m.id = ?3
+       AND EXISTS (SELECT 1 FROM achievements a WHERE a.dealer_id = ?1 AND a.milestone_id = m.id)
+       AND (?4 = 0 OR (SELECT COALESCE(SUM(points),0) FROM points_ledger WHERE dealer_id = ?1) >= m.points)
+     ON CONFLICT(dealer_id, milestone_id) DO UPDATE SET status='pending', points=excluded.points,
+       created_at=excluded.created_at, admin_note=NULL, processed_at=NULL
+       WHERE milestone_claims.status = 'rejected'`).bind(id, now, mid, deduct ? 1 : 0)];
+  if (deduct) {
+    stmts.push(env.DB.prepare(
+      `INSERT INTO points_ledger (dealer_id, points, type, ref, note, created_at)
+       SELECT ?1, -c.points, 'redeem', ?2, 'Milestone: ' || m.title, ?3
+       FROM milestone_claims c JOIN milestones m ON m.id = c.milestone_id
+       WHERE c.dealer_id = ?1 AND c.milestone_id = ?4 AND c.created_at = ?3 AND c.status = 'pending'`)
+      .bind(id, `MS-${id}-${mid}-${now}`, now, mid));
+  }
+  const r = await env.DB.batch(stmts);
+  if (!r[0].meta.changes) { // explain why nothing happened
+    const m = await env.DB.prepare('SELECT title, points FROM milestones WHERE id = ?').bind(mid).first();
+    if (!m) return json({ error: 'Milestone not found.' }, 404);
+    const ach = await env.DB.prepare('SELECT 1 AS x FROM achievements WHERE dealer_id = ? AND milestone_id = ?').bind(id, mid).first();
+    if (!ach) return json({ error: 'This milestone is not unlocked yet.' }, 400);
+    const cl = await env.DB.prepare('SELECT status FROM milestone_claims WHERE dealer_id = ? AND milestone_id = ?').bind(id, mid).first();
+    if (cl) return json({ error: 'You have already claimed this reward.' }, 409);
+    return json({ error: `You need ${m.points} available points to claim this. Your balance is ${before.balance}.` }, 400);
+  }
+  const m = await env.DB.prepare('SELECT title FROM milestones WHERE id = ?').bind(mid).first();
+  return json({ success: true, title: m.title, deducted: deduct, ...(await totals(env, id)) });
+}
+
+// GET /api/admin/claims?status=pending|fulfilled|rejected|all
+async function adminClaimsList({ request, env }) {
+  if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
+  const status = new URL(request.url).searchParams.get('status') || 'pending';
+  const sql = `SELECT c.dealer_id, c.milestone_id, c.points, c.status, c.admin_note, c.created_at, m.title, d.name, d.shop_name, d.phone
+               FROM milestone_claims c JOIN milestones m ON m.id = c.milestone_id JOIN dealers d ON d.dealer_id = c.dealer_id`;
+  const q = status === 'all' ? env.DB.prepare(sql + ' ORDER BY c.created_at DESC LIMIT 200')
+    : env.DB.prepare(sql + ' WHERE c.status = ? ORDER BY c.created_at DESC LIMIT 200').bind(status);
+  return json({ claims: (await q.all()).results });
+}
+// POST /api/admin/claims { dealerId, milestoneId, action: fulfil|reject, note }  (reject refunds the deducted points)
+async function adminClaimAct({ request, env }) {
+  if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
+  const b = (await readJson(request)) || {};
+  const did = clean(b.dealerId, 20).toUpperCase(), mid = Number(b.milestoneId), note = clean(b.note, 200), now = Date.now();
+  if (b.action === 'fulfil') {
+    const r = await env.DB.prepare(`UPDATE milestone_claims SET status='fulfilled', admin_note=?, processed_at=? WHERE dealer_id=? AND milestone_id=? AND status='pending'`)
+      .bind(note, now, did, mid).run();
+    return r.meta.changes ? json({ success: true, status: 'fulfilled' }) : json({ error: 'Not found or already processed.' }, 409);
+  }
+  if (b.action === 'reject') {
+    const r = await env.DB.batch([
+      env.DB.prepare(`UPDATE milestone_claims SET status='rejected', admin_note=?, processed_at=? WHERE dealer_id=? AND milestone_id=? AND status='pending'`)
+        .bind(note, now, did, mid),
+      env.DB.prepare(`INSERT INTO points_ledger (dealer_id, points, type, ref, note, created_at)
+                      SELECT c.dealer_id, c.points, 'refund', 'MSR-' || c.dealer_id || '-' || c.milestone_id || '-' || c.created_at, 'Milestone claim rejected', ?
+                      FROM milestone_claims c
+                      WHERE c.dealer_id = ? AND c.milestone_id = ? AND c.status = 'rejected' AND c.processed_at = ?
+                        AND EXISTS (SELECT 1 FROM points_ledger l WHERE l.type = 'redeem'
+                                    AND l.ref = 'MS-' || c.dealer_id || '-' || c.milestone_id || '-' || c.created_at)`)
+        .bind(now, did, mid, now),
+    ]);
+    return r[0].meta.changes ? json({ success: true, status: 'rejected' }) : json({ error: 'Not found or already processed.' }, 409);
+  }
+  return json({ error: 'action must be fulfil or reject.' }, 400);
+}
+
+const REWARD_HANDLERS = new Set([adminSeoGet, adminSeoSave, adminSeoReset, handleSite, adminSiteGet, adminSiteSave, adminSiteReset, adminList, adminOverview, adminBatches, adminEmailSend, adminEmailLog, handleCatalog, handleImage, adminSeed, adminUploadImage, adminReport, handleClaim, adminClaimsList, adminClaimAct, handleScan, handleSummary, handleRedeem, adminProductsList, adminProductSave,
+  adminGenerate, adminRedemptionsList, adminRedemptionAct, adminMilestonesList, adminMilestoneSave]);
+
+// ---------- Landing page content (editable from the CMS module) ----------
+const DEFAULT_HOME = {
+ "announce": {
+  "show": false,
+  "text": ""
+ },
+ "hero": {
+  "badge": "Build Stronger • Finish Better",
+  "title": "Construction Chemicals You Can Trust",
+  "text": "ConFixed, managed by ConFixed Buildochem, offers high-quality construction chemicals for the diverse needs of the building and construction industry.",
+  "btn1Text": "Explore Products",
+  "btn1Link": "products.html",
+  "btn2Text": "Chat on WhatsApp",
+  "btn2Link": "https://wa.me/918001513568"
+ },
+ "banner": {
+  "show": true,
+  "imageId": null
+ },
+ "solutionsTitle": "Our Solutions",
+ "solutions": [
+  {
+   "icon": "🧱",
+   "title": "Wall Care and Paint",
+   "text": "Putty and cement paint for smooth, durable wall finishes."
+  },
+  {
+   "icon": "🔲",
+   "title": "Tile & Stone Fixing",
+   "text": "Adhesives and grouts for strong, long-lasting installations."
+  },
+  {
+   "icon": "💧",
+   "title": "Waterproofing",
+   "text": "Protection for roofs, walls and damp-prone areas."
+  },
+  {
+   "icon": "✨",
+   "title": "Tile and Stone Care",
+   "text": "Cleaning and care products that keep surfaces looking new."
+  },
+  {
+   "icon": "🛠️",
+   "title": "Tools and Accessories",
+   "text": "Trowels, spacers, leveling clips and more for clean workmanship."
+  }
+ ],
+ "whyTitle": "Why Choose ConFixed?",
+ "why": [
+  {
+   "title": "Quality",
+   "text": "High-quality products meeting industry standards."
+  },
+  {
+   "title": "Innovation",
+   "text": "Innovative solutions for complex construction challenges."
+  },
+  {
+   "title": "Support",
+   "text": "Exceptional customer service and technical support."
+  },
+  {
+   "title": "Durability",
+   "text": "Commitment to long-lasting performance."
+  }
+ ],
+ "cta": {
+  "title": "Become a ConFixed Dealer",
+  "text": "Grow your business with a trusted construction chemical brand.",
+  "btnText": "Dealer Portal",
+  "btnLink": "dealer-login.html"
+ }
+};
+function cleanHome(b) {
+  const D = DEFAULT_HOME, t = (v, n) => String(v ?? '').trim().slice(0, n);
+  const link = (v, d) => { v = t(v, 300); if (/^(https?:\/\/|mailto:|tel:)/i.test(v)) return v; return v && !v.includes(':') ? v : d; };
+  const list = (a, keys, max) => (Array.isArray(a) ? a : []).slice(0, max)
+    .map((x) => Object.fromEntries(Object.entries(keys).map(([k, n]) => [k, t(x && x[k], n)]))).filter((x) => x.title);
+  const h = b.hero || {}, c = b.cta || {}, an = b.announce || {}, ban = b.banner || {};
+  return {
+    announce: { show: !!an.show && !!t(an.text, 200), text: t(an.text, 200) },
+    hero: { badge: t(h.badge, 60) || D.hero.badge, title: t(h.title, 120) || D.hero.title, text: t(h.text, 500) || D.hero.text,
+      btn1Text: t(h.btn1Text, 40) || D.hero.btn1Text, btn1Link: link(h.btn1Link, D.hero.btn1Link),
+      btn2Text: t(h.btn2Text, 40) || D.hero.btn2Text, btn2Link: link(h.btn2Link, D.hero.btn2Link) },
+    banner: { show: ban.show !== false, imageId: /^[a-f0-9]{24}$/.test(String(ban.imageId || '')) ? ban.imageId : null },
+    solutionsTitle: t(b.solutionsTitle, 80) || D.solutionsTitle, solutions: list(b.solutions, { icon: 8, title: 60, text: 200 }, 8),
+    whyTitle: t(b.whyTitle, 80) || D.whyTitle, why: list(b.why, { title: 60, text: 200 }, 8),
+    cta: { title: t(c.title, 100) || D.cta.title, text: t(c.text, 300) || D.cta.text, btnText: t(c.btnText, 40) || D.cta.btnText, btnLink: link(c.btnLink, D.cta.btnLink) },
+  };
+}
+// GET /api/site  (public; the landing page uses it)
+async function handleSite({ env }) {
+  const r = await env.DB.prepare("SELECT v FROM site_content WHERE k = 'home'").first();
+  let content = null; try { content = r ? JSON.parse(r.v) : null; } catch (e) { /* ignore */ }
+  return json({ content }, 200, { 'Cache-Control': 'public, max-age=60' });
+}
+// GET /api/admin/site
+async function adminSiteGet({ request, env }) {
+  if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
+  const r = await env.DB.prepare("SELECT v, updated_at FROM site_content WHERE k = 'home'").first();
+  let content = null; try { content = r ? JSON.parse(r.v) : null; } catch (e) { /* ignore */ }
+  return json({ content: content || DEFAULT_HOME, isDefault: !content, updatedAt: r ? r.updated_at : null });
+}
+// POST /api/admin/site { content }   |   POST /api/admin/site/reset
+async function adminSiteSave({ request, env }) {
+  if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
+  const b = await readJson(request, 40000);
+  if (!b || typeof b.content !== 'object' || !b.content) return json({ error: 'Nothing to save.' }, 400);
+  const c = cleanHome(b.content);
+  await env.DB.prepare("INSERT INTO site_content (k, v, updated_at) VALUES ('home', ?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v, updated_at = excluded.updated_at")
+    .bind(JSON.stringify(c), Date.now()).run();
+  return json({ success: true, content: c });
+}
+async function adminSiteReset({ request, env }) {
+  if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
+  await env.DB.prepare("DELETE FROM site_content WHERE k = 'home'").run();
+  return json({ success: true, content: DEFAULT_HOME });
+}
+
+// ---------- SEO settings (editable from the CMS module; applied to pages by functions/_middleware.js) ----------
+const SEO_PAGES = [{"slug": "home", "label": "Home", "path": "/"}, {"slug": "products", "label": "Products", "path": "/products"}, {"slug": "about", "label": "About Us", "path": "/about"}, {"slug": "contact", "label": "Contact", "path": "/contact"}, {"slug": "careers", "label": "Careers", "path": "/careers"}, {"slug": "dealer-login", "label": "Dealer Login", "path": "/dealer-login"}, {"slug": "dealer-register", "label": "Dealer Registration", "path": "/dealer-register"}, {"slug": "employee-login", "label": "Employee Login", "path": "/employee-login"}];
+const DEFAULT_SEO = {
+ "global": {
+  "siteName": "ConFixed",
+  "canonicalHost": "",
+  "description": "ConFixed offers high-quality construction chemicals: wall putty, tile adhesives, grouts, waterproofing, tile and stone care, and tools. Build Stronger, Finish Better.",
+  "keywords": "construction chemicals, wall putty, tile adhesive, epoxy grout, waterproofing, tile care, ConFixed",
+  "ogImageId": null
+ },
+ "pages": {
+  "home": {
+   "title": "ConFixed | Build Stronger, Finish Better",
+   "description": "",
+   "keywords": "",
+   "noindex": false
+  },
+  "products": {
+   "title": "Products | ConFixed Construction Chemicals",
+   "description": "Explore ConFixed wall putty, tile adhesives, epoxy grouts, waterproofing solutions, tile and stone care products and tools.",
+   "keywords": "",
+   "noindex": false
+  },
+  "about": {
+   "title": "About Us | ConFixed",
+   "description": "Learn about ConFixed and ConFixed Buildochem: our mission to provide durable construction chemicals and reliable technical support.",
+   "keywords": "",
+   "noindex": false
+  },
+  "contact": {
+   "title": "Contact Us | ConFixed",
+   "description": "Contact ConFixed for dealership inquiries, bulk orders and technical assistance. WhatsApp +91 8001513568.",
+   "keywords": "",
+   "noindex": false
+  },
+  "careers": {
+   "title": "Careers | ConFixed",
+   "description": "Explore career options at ConFixed in sales, technical support, operations and marketing.",
+   "keywords": "",
+   "noindex": false
+  },
+  "dealer-login": {
+   "title": "Dealer Login | ConFixed",
+   "description": "Approved ConFixed dealers can log in to view reward points and place orders.",
+   "keywords": "",
+   "noindex": false
+  },
+  "dealer-register": {
+   "title": "Dealer Registration | ConFixed",
+   "description": "Apply to become an authorised ConFixed dealer.",
+   "keywords": "",
+   "noindex": false
+  },
+  "employee-login": {
+   "title": "Employee Login | ConFixed",
+   "description": "",
+   "keywords": "",
+   "noindex": true
+  }
+ }
+};
+function cleanSeo(b) {
+  const t = (v, n) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
+  const g = b.global || {}, P = b.pages || {};
+  const host = t(g.canonicalHost, 120).replace(/\/+$/, '');
+  const pages = {};
+  SEO_PAGES.forEach(({ slug }) => { const x = P[slug] || {}; pages[slug] = { title: t(x.title, 120), description: t(x.description, 320), keywords: t(x.keywords, 300), noindex: !!x.noindex }; });
+  return { global: { siteName: t(g.siteName, 60) || DEFAULT_SEO.global.siteName, canonicalHost: /^https?:\/\/[a-z0-9.-]+(:\d+)?$/i.test(host) ? host : '',
+    description: t(g.description, 320), keywords: t(g.keywords, 300), ogImageId: /^[a-f0-9]{24}$/.test(String(g.ogImageId || '')) ? g.ogImageId : null }, pages };
+}
+async function adminSeoGet({ request, env }) {
+  if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
+  const r = await env.DB.prepare("SELECT v FROM site_content WHERE k = 'seo'").first();
+  let content = null; try { content = r ? JSON.parse(r.v) : null; } catch (e) { /* ignore */ }
+  return json({ content: content || DEFAULT_SEO, isDefault: !content, pages: SEO_PAGES });
+}
+async function adminSeoSave({ request, env }) {
+  if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
+  const b = await readJson(request, 40000);
+  if (!b || typeof b.content !== 'object' || !b.content) return json({ error: 'Nothing to save.' }, 400);
+  const c = cleanSeo(b.content);
+  await env.DB.prepare("INSERT INTO site_content (k, v, updated_at) VALUES ('seo', ?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v, updated_at = excluded.updated_at")
+    .bind(JSON.stringify(c), Date.now()).run();
+  return json({ success: true, content: c });
+}
+async function adminSeoReset({ request, env }) {
+  if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
+  await env.DB.prepare("DELETE FROM site_content WHERE k = 'seo'").run();
+  return json({ success: true, content: DEFAULT_SEO });
+}
+
 // ---------- Router ----------
 async function handlePing({ env }) {
   // Shows only true/false, never the secret values. Use it to check your setup.
@@ -409,8 +1263,12 @@ async function handlePing({ env }) {
     tables,
     otpSecret: !!env.OTP_SECRET,
     adminToken: !!env.ADMIN_TOKEN,
+    email: !!(env.EMAIL_API_KEY && env.EMAIL_FROM),
+    milestoneClaim: true, // present only in versions that have the milestone-claim route
+    milestoneClaimDeducts: claimDeducts(env),
     otpRequired: env.OTP_REQUIRED !== 'false',
-    smsReady: !!(env.SMS_API_URL && env.SMS_API_KEY) || env.DEV_MODE === 'true',
+    smsReady: !!(env.FAST2SMS_API_KEY || env.SMS_API_KEY) || env.DEV_MODE === 'true',
+    smsRoute: String(env.FAST2SMS_ROUTE || 'otp').toLowerCase(),
   });
 }
 
@@ -423,6 +1281,35 @@ const ROUTES = {
   'POST /api/logout': handleLogout,
   'GET /api/admin/dealers': adminList,
   'POST /api/admin/dealers': adminAction,
+  'GET /api/rewards/summary': handleSummary,
+  'POST /api/rewards/scan': handleScan,
+  'POST /api/rewards/redeem': handleRedeem,
+  'POST /api/rewards/claim': handleClaim,
+  'GET /api/admin/claims': adminClaimsList,
+  'POST /api/admin/claims': adminClaimAct,
+  'GET /api/admin/products': adminProductsList,
+  'POST /api/admin/products': adminProductSave,
+  'GET /api/admin/seo': adminSeoGet,
+  'POST /api/admin/seo': adminSeoSave,
+  'POST /api/admin/seo/reset': adminSeoReset,
+  'GET /api/site': handleSite,
+  'GET /api/admin/site': adminSiteGet,
+  'POST /api/admin/site': adminSiteSave,
+  'POST /api/admin/site/reset': adminSiteReset,
+  'GET /api/admin/overview': adminOverview,
+  'GET /api/admin/batches': adminBatches,
+  'POST /api/admin/email/send': adminEmailSend,
+  'GET /api/admin/email/log': adminEmailLog,
+  'POST /api/admin/products/seed': adminSeed,
+  'POST /api/admin/upload-image': adminUploadImage,
+  'GET /api/admin/report': adminReport,
+  'GET /api/catalog': handleCatalog,
+  'GET /api/image': handleImage,
+  'POST /api/admin/coupons/generate': adminGenerate,
+  'GET /api/admin/redemptions': adminRedemptionsList,
+  'POST /api/admin/redemptions': adminRedemptionAct,
+  'GET /api/admin/milestones': adminMilestonesList,
+  'POST /api/admin/milestones': adminMilestoneSave,
 };
 
 export async function onRequest({ request, env }) {
@@ -436,6 +1323,7 @@ export async function onRequest({ request, env }) {
     return json({ error: 'Database is not configured (missing D1 binding named DB).' }, 503);
   }
   try {
+    if (REWARD_HANDLERS.has(handler)) await ensureRewards(env);
     return await handler({ request, env });
   } catch (e) {
     const msg = String((e && e.message) || e);
