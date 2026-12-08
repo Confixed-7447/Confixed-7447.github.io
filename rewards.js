@@ -64,6 +64,10 @@
       r.appendChild(el('span', x.status === 'rejected' ? 'neg' : 'pos', x.status));
       q.appendChild(r);
     });
+    var cp = S.cashPaid || { count: 0, inr: 0 };
+    $('cashTotal').textContent = '\u20B9' + fmt(cp.inr); $('cashCount').textContent = cp.count;
+    var cl = $('cashList'); cl.innerHTML = '';
+    (S.recentPrizes || []).forEach(function (x) { var r = el('div', 'row'); r.appendChild(el('span', '', new Date(x.redeemed_at).toLocaleDateString('en-IN') + ' \u00B7 cash prize paid')); r.appendChild(el('span', 'pos', '\u20B9' + fmt(x.amount_inr))); cl.appendChild(r); });
     updateValue();
   }
 
@@ -102,6 +106,31 @@
     } catch (e) { note('msNote', 'Network error. Please try again.', 'err'); }
   }
 
+  // ---------- Pay a contractor's cash prize (separate from points) ----------
+  var pendingPrize = null;
+  function pzReset() { pendingPrize = null; $('pzConfirm').style.display = 'none'; }
+  $('pzForm').onsubmit = async function (e) {
+    e.preventDefault(); var code = $('pzCode').value.trim(); if (!code) return; var b = $('pzCheck'); b.disabled = true; $('pzNote').style.display = 'none';
+    try {
+      var r = await api('POST', '/api/rewards/prize', { code: code, confirm: false });
+      if (r.status === 200 && r.data.success) {
+        pendingPrize = code; $('pzAmt').textContent = '\u20B9' + fmt(r.data.amountInr);
+        $('pzText').textContent = 'Prize for ' + r.data.product + '. Pay \u20B9' + fmt(r.data.amountInr) + ' in cash to the contractor, then press Confirm.'; $('pzConfirm').style.display = 'block';
+      } else { pzReset(); if (r.status === 401) location.replace('dealer-login.html'); else note('pzNote', r.data.error || 'Could not check the prize.', 'err'); }
+    } catch (err) { note('pzNote', 'Network error. Please try again.', 'err'); }
+    b.disabled = false;
+  };
+  $('pzCancel').onclick = pzReset;
+  $('pzOk').onclick = async function () {
+    if (!pendingPrize) return; var b = this; b.disabled = true;
+    try {
+      var r = await api('POST', '/api/rewards/prize', { code: pendingPrize, confirm: true });
+      if (r.status === 200 && r.data.confirmed) { toast('\u20B9' + fmt(r.data.amountInr) + ' prize recorded'); note('pzNote', 'Recorded: \u20B9' + fmt(r.data.amountInr) + ' paid to the contractor.', 'ok'); $('pzCode').value = ''; pzReset(); await load(); }
+      else note('pzNote', r.data.error || 'Could not record the payment.', 'err');
+    } catch (err) { note('pzNote', 'Network error. Please try again.', 'err'); }
+    b.disabled = false;
+  };
+
   // ---------- Scanning ----------
   function extractCode(raw) {
     raw = String(raw || '');
@@ -115,7 +144,7 @@
       var r = await api('POST', '/api/rewards/scan', { code: extractCode(raw) });
       if (r.status === 200 && r.data.success) {
         var old = S ? S.lifetime : 0;
-        note('scanNote', '+' + fmt(r.data.points) + ' points for ' + r.data.product + '!' + (r.data.prizeInr ? ' Scratch prize on this coupon: \u20B9' + fmt(r.data.prizeInr) + '. Check that it matches the amount scratched on the coupon.' : ''), 'ok');
+        note('scanNote', '+' + fmt(r.data.points) + ' points for ' + r.data.product + '!', 'ok');
         toast('+' + fmt(r.data.points) + ' points \uD83C\uDF89');
         $('codeIn').value = '';
         await load();

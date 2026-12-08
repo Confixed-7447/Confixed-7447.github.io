@@ -79,6 +79,18 @@
       <div class="note" id="rdNote2"></div>
     </form>
   </div>
+  <div class="box" style="margin-bottom:1.5rem">
+    <h3>Pay a contractor&rsquo;s cash prize</h3>
+    <p style="color:#555;font-size:.92rem">A contractor shows a coupon with a cash prize. Ask for the secret prize code under the scratch label, check it here, pay the cash, then confirm. Each prize can be paid only once.</p>
+    <form id="pzForm"><label for="pzCode">Secret prize code</label><input id="pzCode" placeholder="XXXX-XXXX" autocapitalize="characters" autocomplete="off"><button class="btn dark" id="pzCheck" type="submit">Check prize</button></form>
+    <div id="pzConfirm" style="display:none;margin-top:1rem;padding:1rem;border:2px solid #009999;border-radius:8px">
+      <div style="font-size:2rem;font-weight:800" id="pzAmt"></div><p id="pzText"></p>
+      <button class="btn" id="pzOk" type="button">Confirm: I paid the cash</button><button class="btn dark" id="pzCancel" type="button">Cancel</button>
+    </div>
+    <div class="note" id="pzNote"></div>
+    <p style="margin-top:1rem">Cash prizes paid through you: <b id="cashTotal">&#8377;0</b> (<span id="cashCount">0</span>)</p>
+    <div id="cashList"></div>
+  </div>
   <div class="two">
     <div class="box"><h3>Points Activity</h3><div id="histList"></div></div>
     <div class="box"><h3>Redemption Requests</h3><div id="redList"><p style="color:#555">No requests yet.</p></div></div>
@@ -96,6 +108,6 @@
 </footer>
 <script src="script.js"></script>
 <script src="dealer.js"></script>
-<script src="rewards.js?v=3"></script>
+<script src="rewards.js?v=4"></script>
 </body>
 </html>
