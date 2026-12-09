@@ -5,7 +5,7 @@
 <link rel="icon" type="image/png" href="/1796315458319.png">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="robots" content="noindex, nofollow">
-<title>Dual Coupons | ConFixed (v3)</title>
+<title>Dual Coupons | ConFixed (v4)</title>
 <style>
 :root{--teal:#009999;--teal-d:#007777;--black:#111;--bg:#f4f8f8;--red:#c0392b}
 *{box-sizing:border-box}
@@ -34,12 +34,12 @@ table.t{width:100%;border-collapse:collapse;font-size:.9rem}table.t td,table.t t
 .c-tok{font:700 2mm/1 'Courier New',monospace;letter-spacing:.1mm}.c-ser{font-size:2.1mm;font-weight:700}
 .c-body{flex:1;display:flex;min-height:0}
 .c-cash{width:36mm;padding:1.2mm 1.8mm;border-right:.3mm dashed #8fa3a3;display:flex;flex-direction:column;justify-content:space-between}
-.c-h{font-size:2mm;font-weight:800;letter-spacing:.2mm;color:#8a6d00}
+.c-h{font-size:1.9mm;font-weight:800;letter-spacing:.15mm;color:#8a6d00;text-transform:uppercase;line-height:1.15}
 .c-amt{color:#111;font-weight:900;line-height:1;display:flex;align-items:baseline}.c-amt span{font-size:4.2mm;margin-right:.6mm}.c-amt b{font-size:9.5mm}
 .c-code-lbl{font-size:1.8mm;color:#555}
 .c-scratch{position:relative;height:5mm;border:.3mm dashed #b8860b;border-radius:1.2mm;background:#fff8e1;display:flex;align-items:center;justify-content:center;font:700 3mm 'Courier New',monospace;letter-spacing:.3mm}
 .c-note{font-size:1.8mm;color:#555;line-height:1.2}
-.c-cash.none .c-amt,.c-cash.none .c-code{display:none}.c-cash.none .c-h{color:#007777;font-size:2.4mm}
+.c-cash.none .c-amt,.c-cash.none .c-code{display:none}.c-cash.none .c-h{color:#007777}
 .c-pts{flex:1;padding:1.2mm 1.5mm;display:flex;flex-direction:column;align-items:center;justify-content:space-between}
 .c-h2{font-size:2mm;font-weight:800;letter-spacing:.2mm;color:#007777}
 .c-qr{width:19.5mm;height:19.5mm;display:block}
@@ -99,7 +99,7 @@ table.t{width:100%;border-collapse:collapse;font-size:.9rem}table.t td,table.t t
     </div>
     <div class="c-body">
       <div class="c-cash">                                                              <!-- SECTION 1: contractor cash prize -->
-        <div class="c-h">CONTRACTOR CASH PRIZE</div>
+        <div class="c-h">Applicator / Contractor Cash Prize</div>
         <div class="c-amt"><span>&#8377;</span><b data-f="prize"></b></div>            <!-- visible prize amount -->
         <div class="c-code"><div class="c-code-lbl">Secret prize code (scratch)</div>
           <div class="c-scratch" data-f="scratch"><span data-f="prizecode"></span></div></div>   <!-- secret prize code -->
@@ -190,7 +190,7 @@ table.t{width:100%;border-collapse:collapse;font-size:.9rem}table.t td,table.t t
   // ---------- template -> coupon -> sheet ----------
   function drawQr(canvas, text) {
     var q = window.qrcode(0, 'M'); q.addData(text); q.make();
-    var n = q.getModuleCount(), s = 8, x; canvas.width = canvas.height = n * s; x = canvas.getContext('2d');
+    var n = q.getModuleCount(), s = 32, x; canvas.width = canvas.height = n * s; x = canvas.getContext('2d');
     x.fillStyle = '#fff'; x.fillRect(0, 0, n * s, n * s); x.fillStyle = '#000';
     for (var r = 0; r < n; r++) for (var c = 0; c < n; c++) if (q.isDark(r, c)) x.fillRect(c * s, r * s, s, s);
   }
@@ -211,7 +211,7 @@ table.t{width:100%;border-collapse:collapse;font-size:.9rem}table.t td,table.t t
     var logo = f('logo'); logo.onerror = function () { var t = document.createElement('span'); t.textContent = 'ConFixed'; logo.replaceWith(t); }; logo.src = LOGO;
     drawQr(f('qr'), it.qrUrl);
     if (it.prize > 0) { f('prize').textContent = it.prize; f('prizecode').textContent = it.prizeCode; if (withCover) addCover(f('scratch')); }
-    else { var box = c.querySelector('.c-cash'); box.className = 'c-cash none'; c.querySelector('.c-h').textContent = 'BUILD STRONGER \u00B7 FINISH BETTER'; }
+    else { c.querySelector('.c-cash').className = 'c-cash none'; }
     if (sample) c.classList.add('sample');
     return c;
   }
@@ -243,11 +243,15 @@ table.t{width:100%;border-collapse:collapse;font-size:.9rem}table.t td,table.t t
         meta = { sku: 'SAMPLE', batch: batch || 'sample' };
       } else {
         if (!p) throw new Error('Choose a product. Only products with coupons enabled are listed.');
+        say('Checking the server\u2026');
+        var pg = await fetch('/api/ping', { cache: 'no-store' }).then(function (x) { return x.json(); }).catch(function () { return {}; });
+        if (!pg.dualCoupons) throw new Error('Your website\u2019s server software is out of date, so the cash prizes would be lost. Nothing was created. Upload the latest functions/api/[[path]].js, wait for the deployment to finish, then try again.');
         var cost = usePrize ? allocate(qty, tiers).reduce(function (t, c, i) { return t + c * tiers[i].amount; }, 0) : 0;
         if (!confirm('This creates ' + qty + ' real coupons for "' + p.name + '"' + (usePrize ? ' with scratch prizes worth about ' + inr(cost) + ' in total' : '') + '. Continue?')) { busy = false; $('genBtn').disabled = false; return; }
         say('Creating coupons\u2026');
         var r = await api('POST', '/api/admin/coupons/generate', { sku: p.sku, quantity: qty, batch: batch, prizes: body });
         if (!r.ok) throw new Error(r.data.error || 'Could not create coupons.');
+        if (usePrize && !(Array.isArray(r.data.prizeCodes) && Array.isArray(r.data.prizes) && r.data.prizes.some(function (a) { return a > 0; }))) throw new Error('The server created the batch but did not apply the cash prizes. Delete that batch in Loyalty \u2192 Coupons and check that the latest server file is live.');
         codes = r.data.codes; prizes = r.data.prizes || new Array(codes.length).fill(0); pcodes = r.data.prizeCodes || []; meta = { batchId: r.data.batchId }; points = r.data.points; name = r.data.product; batch = r.data.batch; meta.sku = r.data.sku; meta.batch = batch;
       }
       var w = Math.max(4, String(start + codes.length - 1).length);
@@ -268,15 +272,15 @@ table.t{width:100%;border-collapse:collapse;font-size:.9rem}table.t td,table.t t
       say('Loading PDF tools\u2026'); await Promise.all([loadQr(), load(LIB.h2c), load(LIB.pdf)]);
       var pdf = new window.jspdf.jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait' });
       stage = document.createElement('div'); stage.style.cssText = 'position:fixed;left:-10000px;top:0;width:210mm'; document.body.appendChild(stage);
-      var pages = chunk(items, PER), scale = /Mobi|Android/i.test(navigator.userAgent) ? 2 : 3;
+      var pages = chunk(items, PER), scale = /Mobi|Android/i.test(navigator.userAgent) ? 3.125 : 4; // 3.125 = 300 dpi on A4
       for (var i = 0; i < pages.length; i++) {
-        say('Building PDF: page ' + (i + 1) + ' of ' + pages.length + '\u2026');
+        say('Building PDF in high resolution: page ' + (i + 1) + ' of ' + pages.length + '\u2026');
         var sh = sheetEl(pages[i], false); sh.style.margin = '0'; stage.appendChild(sh);
         await Promise.all(Array.prototype.map.call(sh.querySelectorAll('img'), function (im) { return im.decode ? im.decode().catch(function () {}) : null; }));
         await pause();
         var cv = await window.html2canvas(sh, { scale: scale, useCORS: true, backgroundColor: '#ffffff', logging: false });
         if (i) pdf.addPage();
-        pdf.addImage(cv.toDataURL('image/jpeg', 0.92), 'JPEG', 0, 0, 210, 297);
+        pdf.addImage(cv.toDataURL('image/png'), 'PNG', 0, 0, 210, 297, undefined, 'FAST'); cv.width = cv.height = 0; // free the memory
         stage.removeChild(sh);
       }
       var fname = 'coupons-' + (meta.sku || 'batch') + '-' + (meta.batch || 'print').replace(/[^\w-]+/g, '_') + '.pdf';
