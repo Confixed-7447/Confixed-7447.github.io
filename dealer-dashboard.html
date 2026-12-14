@@ -56,46 +56,55 @@
     <div id="msList"></div>
     <div class="note" id="msNote"></div>
   </div>
-  <div class="two" style="margin-bottom:1.5rem">
-    <div class="box">
-      <h3>Scan Coupon</h3>
-      <button class="btn" id="scanBtn" type="button">Scan Coupon QR</button>
-      <video class="scan" id="scanVideo" playsinline muted></video>
-      <form id="codeForm">
-        <label for="codeIn">Or type the coupon code</label>
-        <input id="codeIn" placeholder="XXXX-XXXX-XXXX" autocapitalize="characters" autocomplete="off">
-        <button class="btn dark" id="codeBtn" type="submit">Add Points</button>
-      </form>
-      <div class="note" id="scanNote"></div>
-    </div>
-    <form class="box" id="rdForm">
-      <h3>Redeem Points</h3>
-      <label for="rdType">Redeem for</label>
-      <select id="rdType"><option value="cash">Cash redemption</option><option value="bill_adjustment">Bill adjustment</option><option value="gift_card">Gift card</option></select>
-      <label for="rdPts">Points</label><input id="rdPts" type="number" min="1" step="1" required>
-      <small id="rdHint" style="color:#555"></small>
-      <label for="rdNote">Details</label><input id="rdNote" placeholder="UPI ID / bill number / gift card choice" required>
-      <button class="btn" id="rdBtn" type="submit">Submit Request</button>
-      <div class="note" id="rdNote2"></div>
-    </form>
-  </div>
+
   <div class="box" style="margin-bottom:1.5rem">
-    <h3>Pay a contractor&rsquo;s cash prize</h3>
-    <p style="color:#555;font-size:.92rem">A contractor shows a coupon with a cash prize. Ask for the secret prize code under the scratch label, check it here, pay the cash, then confirm. Each prize can be paid only once.</p>
-    <form id="pzForm"><label for="pzCode">Secret prize code</label><input id="pzCode" placeholder="XXXX-XXXX" autocapitalize="characters" autocomplete="off"><button class="btn dark" id="pzCheck" type="submit">Check prize</button></form>
-    <div id="pzConfirm" style="display:none;margin-top:1rem;padding:1rem;border:2px solid #009999;border-radius:8px">
-      <div style="font-size:2rem;font-weight:800" id="pzAmt"></div><p id="pzText"></p>
-      <button class="btn" id="pzOk" type="button">Confirm: I paid the cash</button><button class="btn dark" id="pzCancel" type="button">Cancel</button>
+    <h3>1. Scan coupons &middot; পয়েন্ট যোগ করুন</h3>
+    <p class="hint">Point the camera at the <b>QR code</b> on the right side of the coupon.</p>
+    <p class="hint bn">কুপনের ডান দিকের QR কোডে ক্যামেরা ধরুন।</p>
+    <div class="btnrow">
+      <button class="btn" id="scanBtn" type="button">Scan one coupon<small>একটা কুপন</small></button>
+      <button class="btn dark" id="bulkBtn" type="button">Scan many coupons<small>অনেক কুপন একসাথে</small></button>
+    </div>
+    <video class="scan" id="scanVideo" playsinline muted></video>
+    <div id="bulkBox" style="display:none">
+      <div class="sumbar" id="bulkSum">Ready&hellip;</div>
+      <div class="scanlist" id="bulkList"></div>
+      <button class="btn" id="bulkStop" type="button" style="width:100%">Done</button>
+    </div>
+    <div class="note" id="scanNote"></div>
+    <details class="alt"><summary>Camera not working? Type the coupon code</summary>
+      <form id="codeForm"><input id="codeIn" placeholder="XXXX-XXXX-XXXX" autocapitalize="characters" autocomplete="off"><button class="btn dark" id="codeBtn" type="submit">Add points</button></form>
+    </details>
+  </div>
+
+  <div class="box" style="margin-bottom:1.5rem">
+    <h3>2. Pay cash prize &middot; ঠিকাদারকে নগদ দিন</h3>
+    <p class="hint">Ask the contractor to scratch the silver label, then scan the <b>barcode</b> under it. Check the amount, pay the cash, then press <b>Confirm</b>.</p>
+    <p class="hint bn">ঠিকাদারকে রুপালি লেবেল ঘষতে বলুন, তারপর নিচের বারকোড স্ক্যান করুন। টাকার অঙ্ক দেখে নগদ দিন, তারপর Confirm চাপুন।</p>
+    <div class="btnrow">
+      <button class="btn" id="pzScan" type="button">Scan one prize<small>একটা প্রাইজ</small></button>
+      <button class="btn dark" id="pzBulk" type="button">Scan many prizes<small>অনেক প্রাইজ একসাথে</small></button>
+    </div>
+    <video class="scan" id="pzVideo" playsinline muted></video>
+    <button class="btn" id="pzStop" type="button" style="display:none;width:100%">Stop camera</button>
+    <div id="pzList" class="scanlist"></div>
+    <div id="pzTotalBox" style="display:none;margin-top:.8rem;padding:1rem;border:2px solid #009999;border-radius:8px;text-align:center">
+      <div style="font-size:2.2rem;font-weight:800" id="pzTotal">&#8377;0</div><div class="hint" id="pzCount"></div>
+      <button class="btn" id="pzOk" type="button" style="width:100%;margin-top:.5rem">Confirm</button>
+      <button class="btn dark" id="pzClear" type="button" style="width:100%">Clear list</button>
     </div>
     <div class="note" id="pzNote"></div>
-    <p style="margin-top:1rem">Cash prizes paid through you: <b id="cashTotal">&#8377;0</b> (<span id="cashCount">0</span>)</p>
+    <details class="alt"><summary>Using a barcode scanner device?</summary>
+      <form id="pzForm"><input id="pzCode" placeholder="Scan here" autocapitalize="characters" autocomplete="off"><button class="btn dark" type="submit">Add</button></form>
+    </details>
+    <div class="mini"><div><b id="cashTotal">&#8377;0</b><span>Cash you paid</span></div><div><b id="cashSettled">&#8377;0</b><span>Settled by ConFixed</span></div><div><b id="cashPending">&#8377;0</b><span>Waiting for settlement</span></div></div>
+    <div id="rcptList"></div>
     <div id="cashList"></div>
   </div>
-  <div class="two">
-    <div class="box"><h3>Points Activity</h3><div id="histList"></div></div>
-    <div class="box"><h3>Redemption Requests</h3><div id="redList"><p style="color:#555">No requests yet.</p></div></div>
-  </div>
+
+  <div class="box"><h3>Points Activity</h3><div id="histList"></div></div>
 </div>
+
 <div class="modal" id="modal"><div class="card2" id="modalBody"></div></div>
 <div class="toast" id="toast"></div>
 <footer>
@@ -108,6 +117,6 @@
 </footer>
 <script src="script.js"></script>
 <script src="dealer.js"></script>
-<script src="rewards.js?v=4"></script>
+<script src="rewards.js?v=6"></script>
 </body>
 </html>
