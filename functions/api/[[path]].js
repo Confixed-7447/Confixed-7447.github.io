@@ -455,7 +455,7 @@ async function ensureRewards(env) {
     `CREATE TABLE IF NOT EXISTS email_log (id INTEGER PRIMARY KEY AUTOINCREMENT, recipients TEXT NOT NULL, subject TEXT NOT NULL, status TEXT NOT NULL, detail TEXT, created_at INTEGER NOT NULL)`,
     `CREATE TABLE IF NOT EXISTS site_content (k TEXT PRIMARY KEY, v TEXT NOT NULL, updated_at INTEGER NOT NULL)`,
     `CREATE TABLE IF NOT EXISTS prizes (id INTEGER PRIMARY KEY AUTOINCREMENT, coupon_id INTEGER NOT NULL UNIQUE, code_hash TEXT NOT NULL UNIQUE, code_hint TEXT NOT NULL, amount_inr INTEGER NOT NULL CHECK (amount_inr BETWEEN 10 AND 500), status TEXT NOT NULL DEFAULT 'unused' CHECK (status IN ('unused','redeemed','void')), redeemed_by TEXT, redeemed_at INTEGER, claim_id TEXT, created_at INTEGER NOT NULL)`,
-    `CREATE INDEX IF NOT EXISTS idx_prizes_dealer ON prizes(redeemed_by, redeemed_at)`,
+    `CREATE TABLE IF NOT EXISTS settlements (id TEXT PRIMARY KEY, dealer_id TEXT NOT NULL, total_inr INTEGER NOT NULL, prize_count INTEGER NOT NULL, method TEXT NOT NULL CHECK (method IN ('bill_adjustment','paid_to_dealer')), note TEXT, status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','cancelled')), created_at INTEGER NOT NULL)`,
     `CREATE TABLE IF NOT EXISTS product_images (id TEXT PRIMARY KEY, mime TEXT NOT NULL, data TEXT NOT NULL, created_at INTEGER NOT NULL)`,
   ];
   await env.DB.batch(T.map((q) => env.DB.prepare(q)));
@@ -469,6 +469,9 @@ async function ensureRewards(env) {
   if (!cHave.includes('prize_inr')) await env.DB.prepare('ALTER TABLE coupons ADD COLUMN prize_inr INTEGER NOT NULL DEFAULT 0').run(); // legacy, no longer used
   if (!cHave.includes('batch_id')) await env.DB.prepare('ALTER TABLE coupons ADD COLUMN batch_id TEXT').run();
   await env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_coupons_batch ON coupons(batch_id)').run();
+  const zHave = (await env.DB.prepare('PRAGMA table_info(prizes)').all()).results.map((r) => r.name);
+  if (!zHave.includes('settlement_id')) await env.DB.prepare('ALTER TABLE prizes ADD COLUMN settlement_id TEXT').run();
+  await env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_prizes_dealer ON prizes(redeemed_by, redeemed_at)').run();
   const seed = await env.DB.prepare("INSERT OR IGNORE INTO app_meta (k, v) VALUES ('milestones_seeded', '1')").run();
   if (seed.meta.changes) {
     await env.DB.batch([
@@ -604,7 +607,8 @@ async function handleSummary({ request, env }) {
   return json({
     dealer: { dealerId: id, name: dealer.name, shopName: dealer.shop_name }, ...t,
     milestones: ms.results, newlyUnlocked: fresh.map((m) => m.id),
-    history: hist.results, redemptions: reds.results, cashPaid: { count: cashR.n, inr: cashR.inr }, recentPrizes: recentR.results,
+    history: hist.results, redemptions: reds.results, cashPaid: await cashTotals(env, id),
+    receipts: (await env.DB.prepare("SELECT id, total_inr, prize_count, method, created_at FROM settlements WHERE dealer_id = ? AND status = 'active' ORDER BY created_at DESC LIMIT 5").bind(id).all()).results, recentPrizes: recentR.results,
     rules: { minPoints: REDEEM_MIN, pointValueInr: pointValue(env), milestoneClaimDeducts: claimDeducts(env) },
   });
 }
@@ -811,24 +815,125 @@ async function adminDealerProfile({ request, env }) {
   if (!d) return json({ error: 'Dealer not found.' }, 404);
   const q = (sql) => env.DB.prepare(sql).bind(id);
   const [t, cash, prizes, scans, ledger, reds, claims] = await Promise.all([totals(env, id),
-    q("SELECT COUNT(*) AS n, COALESCE(SUM(amount_inr), 0) AS inr, MAX(redeemed_at) AS last FROM prizes WHERE redeemed_by = ? AND status = 'redeemed'").first(),
+    q("SELECT COUNT(*) AS n, COALESCE(SUM(amount_inr), 0) AS inr, MAX(redeemed_at) AS last, COALESCE(SUM(CASE WHEN settlement_id IS NOT NULL THEN amount_inr END), 0) AS settled FROM prizes WHERE redeemed_by = ? AND status = 'redeemed'").first(),
     q(`SELECT z.amount_inr, z.redeemed_at, z.code_hint, p.name AS product, c.batch FROM prizes z JOIN coupons c ON c.id = z.coupon_id JOIN products p ON p.id = c.product_id
        WHERE z.redeemed_by = ? AND z.status = 'redeemed' ORDER BY z.redeemed_at DESC LIMIT 15`).all(),
     q("SELECT COUNT(*) AS n FROM points_ledger WHERE dealer_id = ? AND type = 'scan'").first(),
     q('SELECT points, type, note, created_at FROM points_ledger WHERE dealer_id = ? ORDER BY id DESC LIMIT 10').all(),
     q('SELECT status, COUNT(*) AS n, COALESCE(SUM(amount_inr), 0) AS inr FROM redemptions WHERE dealer_id = ? GROUP BY status').all(),
     q("SELECT COUNT(*) AS n FROM milestone_claims WHERE dealer_id = ? AND status != 'rejected'").first()]);
-  return json({ dealer: d, ...t, couponsScanned: scans.n, cashDistributed: { count: cash.n, inr: cash.inr, last: cash.last },
+  return json({ dealer: d, ...t, couponsScanned: scans.n, cashDistributed: { count: cash.n, inr: cash.inr, last: cash.last, settled: cash.settled, pending: cash.inr - cash.settled },
     recentPrizes: prizes.results, recentPoints: ledger.results, redemptions: reds.results, giftClaims: claims.n });
 }
 
-// POST /api/rewards/prize { code, confirm }  -> the dealer checks (confirm=false) and then confirms (confirm=true) that the contractor was paid
+// ---------- Cash payouts and settlement receipts (admin) ----------
+const prizeLines = `SELECT z.amount_inr, z.redeemed_at, z.claim_id, p.name AS product, c.batch FROM prizes z JOIN coupons c ON c.id = z.coupon_id JOIN products p ON p.id = c.product_id`;
+// GET /api/admin/payouts -> every dealer who has paid cash prizes: total, already settled, still pending
+async function adminPayouts({ request, env }) {
+  if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
+  const { results } = await env.DB.prepare(
+    `SELECT d.dealer_id, d.name, d.shop_name, d.phone, COUNT(z.id) AS n, COALESCE(SUM(z.amount_inr), 0) AS paid,
+            COALESCE(SUM(CASE WHEN z.settlement_id IS NULL THEN z.amount_inr END), 0) AS pending,
+            COALESCE(SUM(CASE WHEN z.settlement_id IS NULL THEN 1 END), 0) AS pending_n, MAX(z.redeemed_at) AS last_paid
+     FROM dealers d JOIN prizes z ON z.redeemed_by = d.dealer_id AND z.status = 'redeemed'
+     GROUP BY d.dealer_id ORDER BY pending DESC, last_paid DESC`).all();
+  return json({ dealers: results });
+}
+// GET /api/admin/payout?dealer=CF-XXXX -> the unsettled prize payments of one dealer (what a new receipt would contain)
+async function adminPayoutDealer({ request, env }) {
+  if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
+  const id = clean(new URL(request.url).searchParams.get('dealer') || '', 20).toUpperCase();
+  const d = await env.DB.prepare('SELECT dealer_id, name, phone, shop_name, address FROM dealers WHERE dealer_id = ?').bind(id).first();
+  if (!d) return json({ error: 'Dealer not found.' }, 404);
+  const { results } = await env.DB.prepare(prizeLines + " WHERE z.redeemed_by = ? AND z.status = 'redeemed' AND z.settlement_id IS NULL ORDER BY z.redeemed_at").bind(id).all();
+  return json({ dealer: d, lines: results, total: results.reduce((t, x) => t + x.amount_inr, 0) });
+}
+async function receiptData(env, id) {
+  const s = await env.DB.prepare('SELECT * FROM settlements WHERE id = ?').bind(id).first();
+  if (!s) return null;
+  const d = await env.DB.prepare('SELECT dealer_id, name, phone, shop_name, address FROM dealers WHERE dealer_id = ?').bind(s.dealer_id).first();
+  const { results } = await env.DB.prepare(prizeLines + ' WHERE z.settlement_id = ? ORDER BY z.redeemed_at').bind(id).all();
+  return { receipt: s, dealer: d, lines: results };
+}
+// POST /api/admin/receipts { dealerId, method: 'bill_adjustment' | 'paid_to_dealer', note }
+// Creates a numbered receipt for ALL cash prizes this dealer has paid and that are not settled yet, and marks them settled.
+async function adminReceiptCreate({ request, env }) {
+  if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
+  const b = (await readJson(request)) || {};
+  const dealerId = clean(b.dealerId, 20).toUpperCase(), method = b.method, note = clean(b.note, 200);
+  if (!['bill_adjustment', 'paid_to_dealer'].includes(method)) return json({ error: 'Choose how this will be settled.' }, 400);
+  if (!(await env.DB.prepare('SELECT 1 AS x FROM dealers WHERE dealer_id = ?').bind(dealerId).first())) return json({ error: 'Dealer not found.' }, 404);
+  const now = Date.now(), year = new Date(now + 330 * 60000).getUTCFullYear();
+  const n0 = (await env.DB.prepare('SELECT COUNT(*) AS n FROM settlements WHERE id LIKE ?').bind(`RC-${year}-%`).first()).n;
+  for (let k = 1; k <= 3; k++) {
+    const id = `RC-${year}-${String(n0 + k).padStart(4, '0')}`;
+    try {
+      const r = await env.DB.batch([
+        env.DB.prepare("UPDATE prizes SET settlement_id = ?1 WHERE redeemed_by = ?2 AND status = 'redeemed' AND settlement_id IS NULL AND redeemed_at <= ?3").bind(id, dealerId, now),
+        env.DB.prepare("INSERT INTO settlements (id, dealer_id, total_inr, prize_count, method, note, status, created_at) SELECT ?1, ?2, SUM(amount_inr), COUNT(*), ?3, ?4, 'active', ?5 FROM prizes WHERE settlement_id = ?1 HAVING COUNT(*) > 0").bind(id, dealerId, method, note, now),
+      ]);
+      if (!r[0].meta.changes) return json({ error: 'This dealer has no unsettled cash prizes.' }, 409);
+      return json({ success: true, ...(await receiptData(env, id)) });
+    } catch (e) { if (!/UNIQUE|constraint/i.test(String((e && e.message) || e))) throw e; }
+  }
+  return json({ error: 'Could not create the receipt. Please try again.' }, 500);
+}
+// GET /api/admin/receipts?dealer=  (list)   |   GET /api/admin/receipt?id=RC-2026-0001  (one, with every line)
+async function adminReceipts({ request, env }) {
+  if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
+  const dl = clean(new URL(request.url).searchParams.get('dealer') || '', 20).toUpperCase() || null;
+  const { results } = await env.DB.prepare(
+    `SELECT s.id, s.dealer_id, s.total_inr, s.prize_count, s.method, s.note, s.status, s.created_at, d.name, d.shop_name
+     FROM settlements s JOIN dealers d ON d.dealer_id = s.dealer_id WHERE (?1 IS NULL OR s.dealer_id = ?1) ORDER BY s.created_at DESC LIMIT 100`).bind(dl).all();
+  return json({ receipts: results });
+}
+async function adminReceipt({ request, env }) {
+  if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
+  const r = await receiptData(env, clean(new URL(request.url).searchParams.get('id') || '', 20).toUpperCase());
+  return r ? json(r) : json({ error: 'Receipt not found.' }, 404);
+}
+// POST /api/admin/receipts/cancel { id } -> the receipt is cancelled and its prize payments become unsettled again
+async function adminReceiptCancel({ request, env }) {
+  if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
+  const id = clean(((await readJson(request)) || {}).id, 20).toUpperCase();
+  const r = await env.DB.batch([
+    env.DB.prepare("UPDATE prizes SET settlement_id = NULL WHERE settlement_id = ?1 AND EXISTS (SELECT 1 FROM settlements WHERE id = ?1 AND status = 'active')").bind(id),
+    env.DB.prepare("UPDATE settlements SET status = 'cancelled' WHERE id = ? AND status = 'active'").bind(id),
+  ]);
+  return r[1].meta.changes ? json({ success: true, id }) : json({ error: 'Receipt not found or already cancelled.' }, 409);
+}
+
+async function cashTotals(env, id) {
+  const r = await env.DB.prepare("SELECT COUNT(*) AS count, COALESCE(SUM(amount_inr), 0) AS inr, COALESCE(SUM(CASE WHEN settlement_id IS NOT NULL THEN amount_inr END), 0) AS settledInr FROM prizes WHERE redeemed_by = ? AND status = 'redeemed'").bind(id).first();
+  return { count: r.count, inr: r.inr, settledInr: r.settledInr, pendingInr: r.inr - r.settledInr };
+}
+// POST /api/rewards/prize { code, confirm }   or, for several prizes at once (bulk scanning):  { codes: [...], confirm }  -> the dealer checks (confirm=false) and then confirms (confirm=true) that the contractor was paid
 async function handlePrize({ request, env }) {
   const dealer = await authDealer(request, env);
   if (!dealer) return json({ error: 'Please log in.' }, 401);
   if (!(env.PRIZE_SECRET || env.COUPON_SECRET || env.OTP_SECRET)) return json({ error: 'Server is not configured.' }, 500);
   const b = (await readJson(request)) || {}, key = 'P:' + dealer.dealer_id, now = Date.now();
   if (await limitLocked(env, key, now)) return json({ error: 'Too many wrong prize codes. Please try again later.' }, 429);
+  if (Array.isArray(b.codes)) { // bulk: check many prize codes, or pay them all in one go (one payout reference)
+    const list = [...new Set(b.codes.map(normalizePrizeCode).filter(Boolean))].slice(0, 50);
+    if (!list.length) return json({ error: 'No valid prize codes.' }, 400);
+    const results = [], payoutId = 'PO-' + randomHex(4).toUpperCase(); let total = 0, paid = 0, wrong = 0;
+    for (const c of list) {
+      const hash = await prizeHash(env, c);
+      const z = await env.DB.prepare('SELECT z.amount_inr, z.status, p.name FROM prizes z JOIN coupons cp ON cp.id = z.coupon_id JOIN products p ON p.id = cp.product_id WHERE z.code_hash = ?').bind(hash).first();
+      if (!z) { wrong++; results.push({ code: c, ok: false, error: 'This is not a valid prize barcode.' }); continue; }
+      if (z.status === 'redeemed') { results.push({ code: c, ok: false, error: 'Already paid before.' }); continue; }
+      if (z.status !== 'unused') { results.push({ code: c, ok: false, error: 'This prize is not valid.' }); continue; }
+      if (!b.confirm) { results.push({ code: c, ok: true, amountInr: z.amount_inr, product: z.name }); total += z.amount_inr; continue; }
+      const u = await env.DB.prepare("UPDATE prizes SET status = 'redeemed', redeemed_by = ?, redeemed_at = ?, claim_id = ? WHERE code_hash = ? AND status = 'unused'").bind(dealer.dealer_id, now, payoutId, hash).run();
+      if (u.meta.changes) { results.push({ code: c, ok: true, amountInr: z.amount_inr, product: z.name }); total += z.amount_inr; paid++; }
+      else results.push({ code: c, ok: false, error: 'Already paid before.' });
+    }
+    for (let i = 0; i < wrong; i++) await limitFail(env, key, now);
+    const out = { success: true, confirmed: !!b.confirm, results, totalInr: total };
+    if (b.confirm) { out.payoutId = payoutId; out.paidCount = paid; out.cashPaid = await cashTotals(env, dealer.dealer_id); }
+    return json(out);
+  }
   const bad = async () => { await limitFail(env, key, now); return json({ error: 'Invalid prize code.' }, 400); };
   const code = normalizePrizeCode(b.code); if (!code) return bad();
   const hash = await prizeHash(env, code);
@@ -1139,7 +1244,7 @@ async function adminClaimAct({ request, env }) {
   return json({ error: 'action must be fulfil or reject.' }, 400);
 }
 
-const REWARD_HANDLERS = new Set([handlePrize, adminBatchAct, adminDealerProfile, adminSeoGet, adminSeoSave, adminSeoReset, handleSite, adminSiteGet, adminSiteSave, adminSiteReset, adminList, adminOverview, adminBatches, adminEmailSend, adminEmailLog, handleCatalog, handleImage, adminSeed, adminUploadImage, adminReport, handleClaim, adminClaimsList, adminClaimAct, handleScan, handleSummary, handleRedeem, adminProductsList, adminProductSave,
+const REWARD_HANDLERS = new Set([adminPayouts, adminPayoutDealer, adminReceiptCreate, adminReceipts, adminReceipt, adminReceiptCancel, handlePrize, adminBatchAct, adminDealerProfile, adminSeoGet, adminSeoSave, adminSeoReset, handleSite, adminSiteGet, adminSiteSave, adminSiteReset, adminList, adminOverview, adminBatches, adminEmailSend, adminEmailLog, handleCatalog, handleImage, adminSeed, adminUploadImage, adminReport, handleClaim, adminClaimsList, adminClaimAct, handleScan, handleSummary, handleRedeem, adminProductsList, adminProductSave,
   adminGenerate, adminRedemptionsList, adminRedemptionAct, adminMilestonesList, adminMilestoneSave]);
 
 // ---------- Landing page content (editable from the CMS module) ----------
@@ -1372,6 +1477,8 @@ async function handlePing({ env }) {
     adminToken: !!env.ADMIN_TOKEN,
     email: !!(env.EMAIL_API_KEY && env.EMAIL_FROM),
     milestoneClaim: true, // present only in versions that have the milestone-claim route
+    receipts: true, bulkPrizes: true,
+    noPointRedemption: true, // points can no longer be cashed out; milestone gifts remain
     dualCoupons: true, // separate cash-prize codes, dealer payout, batch delete/void
     milestoneClaimDeducts: claimDeducts(env),
     otpRequired: env.OTP_REQUIRED !== 'false',
@@ -1391,8 +1498,13 @@ const ROUTES = {
   'POST /api/admin/dealers': adminAction,
   'GET /api/rewards/summary': handleSummary,
   'POST /api/rewards/scan': handleScan,
-  'POST /api/rewards/redeem': handleRedeem,
   'POST /api/rewards/prize': handlePrize,
+  'GET /api/admin/payouts': adminPayouts,
+  'GET /api/admin/payout': adminPayoutDealer,
+  'POST /api/admin/receipts': adminReceiptCreate,
+  'GET /api/admin/receipts': adminReceipts,
+  'GET /api/admin/receipt': adminReceipt,
+  'POST /api/admin/receipts/cancel': adminReceiptCancel,
   'POST /api/admin/batches': adminBatchAct,
   'GET /api/admin/dealer': adminDealerProfile,
   'POST /api/rewards/claim': handleClaim,
