@@ -454,6 +454,8 @@ async function ensureRewards(env) {
     `CREATE TABLE IF NOT EXISTS app_meta (k TEXT PRIMARY KEY, v TEXT)`,
     `CREATE TABLE IF NOT EXISTS email_log (id INTEGER PRIMARY KEY AUTOINCREMENT, recipients TEXT NOT NULL, subject TEXT NOT NULL, status TEXT NOT NULL, detail TEXT, created_at INTEGER NOT NULL)`,
     `CREATE TABLE IF NOT EXISTS site_content (k TEXT PRIMARY KEY, v TEXT NOT NULL, updated_at INTEGER NOT NULL)`,
+    `CREATE TABLE IF NOT EXISTS manual_payouts (id INTEGER PRIMARY KEY AUTOINCREMENT, dealer_id TEXT NOT NULL, contractor_name TEXT NOT NULL, phone TEXT, product TEXT, amount_inr INTEGER NOT NULL CHECK (amount_inr BETWEEN 10 AND 50000), note TEXT, created_at INTEGER NOT NULL)`,
+    `CREATE INDEX IF NOT EXISTS idx_manual_dealer ON manual_payouts(dealer_id, created_at)`,
     `CREATE TABLE IF NOT EXISTS prizes (id INTEGER PRIMARY KEY AUTOINCREMENT, coupon_id INTEGER NOT NULL UNIQUE, code_hash TEXT NOT NULL UNIQUE, code_hint TEXT NOT NULL, amount_inr INTEGER NOT NULL CHECK (amount_inr BETWEEN 10 AND 500), status TEXT NOT NULL DEFAULT 'unused' CHECK (status IN ('unused','redeemed','void')), redeemed_by TEXT, redeemed_at INTEGER, claim_id TEXT, created_at INTEGER NOT NULL)`,
     `CREATE TABLE IF NOT EXISTS settlements (id TEXT PRIMARY KEY, dealer_id TEXT NOT NULL, total_inr INTEGER NOT NULL, prize_count INTEGER NOT NULL, method TEXT NOT NULL CHECK (method IN ('bill_adjustment','paid_to_dealer')), note TEXT, status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','cancelled')), created_at INTEGER NOT NULL)`,
     `CREATE TABLE IF NOT EXISTS product_images (id TEXT PRIMARY KEY, mime TEXT NOT NULL, data TEXT NOT NULL, created_at INTEGER NOT NULL)`,
@@ -607,7 +609,7 @@ async function handleSummary({ request, env }) {
   return json({
     dealer: { dealerId: id, name: dealer.name, shopName: dealer.shop_name }, ...t,
     milestones: ms.results, newlyUnlocked: fresh.map((m) => m.id),
-    history: hist.results, redemptions: reds.results, cashPaid: await cashTotals(env, id),
+    history: hist.results, redemptions: reds.results, cashPaid: await cashTotals(env, id), manualPayouts: await manualPayoutList(env, id),
     receipts: (await env.DB.prepare("SELECT id, total_inr, prize_count, method, created_at FROM settlements WHERE dealer_id = ? AND status = 'active' ORDER BY created_at DESC LIMIT 5").bind(id).all()).results, recentPrizes: recentR.results,
     rules: { minPoints: REDEEM_MIN, pointValueInr: pointValue(env), milestoneClaimDeducts: claimDeducts(env) },
   });
@@ -907,6 +909,24 @@ async function cashTotals(env, id) {
   const r = await env.DB.prepare("SELECT COUNT(*) AS count, COALESCE(SUM(amount_inr), 0) AS inr, COALESCE(SUM(CASE WHEN settlement_id IS NOT NULL THEN amount_inr END), 0) AS settledInr FROM prizes WHERE redeemed_by = ? AND status = 'redeemed'").bind(id).first();
   return { count: r.count, inr: r.inr, settledInr: r.settledInr, pendingInr: r.inr - r.settledInr };
 }
+// POST /api/rewards/payouts { contractorName, phone, amountInr, product, note }  -> dealer records a cash payout made to a contractor
+async function handleManualPayout({ request, env }) {
+  const dealer = await authDealer(request, env);
+  if (!dealer) return json({ error: 'Please log in.' }, 401);
+  const b = (await readJson(request)) || {};
+  const name = clean(b.contractorName, 80), phone = clean(b.phone, 15).replace(/[^0-9+]/g, '');
+  const amount = Number(b.amountInr), product = clean(b.product, 80), note = clean(b.note, 120);
+  if (name.length < 2) return json({ error: 'Enter the contractor or applicator name.' }, 400);
+  if (phone && !/^\+?\d{10,13}$/.test(phone)) return json({ error: 'Enter a valid phone number or leave it empty.' }, 400);
+  if (!Number.isInteger(amount) || amount < 10 || amount > 50000) return json({ error: 'Amount must be a whole number from 10 to 50000.' }, 400);
+  await env.DB.prepare('INSERT INTO manual_payouts (dealer_id, contractor_name, phone, product, amount_inr, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .bind(dealer.dealer_id, name, phone || null, product || null, amount, note || null, Date.now()).run();
+  return json({ success: true, contractorName: name, amountInr: amount }, 201);
+}
+async function manualPayoutList(env, id) {
+  return (await env.DB.prepare('SELECT contractor_name, phone, product, amount_inr, created_at FROM manual_payouts WHERE dealer_id = ? ORDER BY id DESC LIMIT 15').bind(id).all()).results;
+}
+
 // POST /api/rewards/prize { code, confirm }   or, for several prizes at once (bulk scanning):  { codes: [...], confirm }  -> the dealer checks (confirm=false) and then confirms (confirm=true) that the contractor was paid
 async function handlePrize({ request, env }) {
   const dealer = await authDealer(request, env);
@@ -1244,7 +1264,7 @@ async function adminClaimAct({ request, env }) {
   return json({ error: 'action must be fulfil or reject.' }, 400);
 }
 
-const REWARD_HANDLERS = new Set([adminPayouts, adminPayoutDealer, adminReceiptCreate, adminReceipts, adminReceipt, adminReceiptCancel, handlePrize, adminBatchAct, adminDealerProfile, adminSeoGet, adminSeoSave, adminSeoReset, handleSite, adminSiteGet, adminSiteSave, adminSiteReset, adminList, adminOverview, adminBatches, adminEmailSend, adminEmailLog, handleCatalog, handleImage, adminSeed, adminUploadImage, adminReport, handleClaim, adminClaimsList, adminClaimAct, handleScan, handleSummary, handleRedeem, adminProductsList, adminProductSave,
+const REWARD_HANDLERS = new Set([handleManualPayout, adminPayouts, adminPayoutDealer, adminReceiptCreate, adminReceipts, adminReceipt, adminReceiptCancel, handlePrize, adminBatchAct, adminDealerProfile, adminSeoGet, adminSeoSave, adminSeoReset, handleSite, adminSiteGet, adminSiteSave, adminSiteReset, adminList, adminOverview, adminBatches, adminEmailSend, adminEmailLog, handleCatalog, handleImage, adminSeed, adminUploadImage, adminReport, handleClaim, adminClaimsList, adminClaimAct, handleScan, handleSummary, handleRedeem, adminProductsList, adminProductSave,
   adminGenerate, adminRedemptionsList, adminRedemptionAct, adminMilestonesList, adminMilestoneSave]);
 
 // ---------- Landing page content (editable from the CMS module) ----------
@@ -1478,6 +1498,7 @@ async function handlePing({ env }) {
     email: !!(env.EMAIL_API_KEY && env.EMAIL_FROM),
     milestoneClaim: true, // present only in versions that have the milestone-claim route
     receipts: true, bulkPrizes: true,
+    manualPayouts: true,
     noPointRedemption: true, // points can no longer be cashed out; milestone gifts remain
     dualCoupons: true, // separate cash-prize codes, dealer payout, batch delete/void
     milestoneClaimDeducts: claimDeducts(env),
@@ -1499,6 +1520,7 @@ const ROUTES = {
   'GET /api/rewards/summary': handleSummary,
   'POST /api/rewards/scan': handleScan,
   'POST /api/rewards/prize': handlePrize,
+  'POST /api/rewards/payouts': handleManualPayout,
   'GET /api/admin/payouts': adminPayouts,
   'GET /api/admin/payout': adminPayoutDealer,
   'POST /api/admin/receipts': adminReceiptCreate,
