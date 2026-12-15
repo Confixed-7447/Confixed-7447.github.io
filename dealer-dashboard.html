@@ -60,6 +60,7 @@ video{width:100%;max-height:300px;background:#000;border-radius:8px;display:none
 .ledger th{background:#f0f3f9;color:#1f2a44}
 .ledger td small{display:block;color:#666}
 .ledger .n{text-align:right;white-space:nowrap}
+.subtabs.pts{background:#e3f4f4}.subtabs.pts .subtab{color:#005c5c}.subtabs.pts .subtab.on{background:#009999;color:#fff}
 .ledger td.pos{color:#0a7a4a;font-weight:700}.ledger td.neg{color:#b03a2e;font-weight:700}
 @media (max-width:520px){.tab{flex:1 1 100%}.panel-cash{padding:.6rem;border-radius:14px}}
 </style>
@@ -121,7 +122,19 @@ video{width:100%;max-height:300px;background:#000;border-radius:8px;display:none
     b1.appendChild(el('p', 'hint', 'Total earned: ' + fmt(S.lifetime) + ' points'));
     c.appendChild(b1);
 
-    // 2. target gifts with progress
+    // Dealer Points & Coupons: three sub-tabs under the balance
+    var subBarP = el('div', 'subtabs pts');
+    var subBtnP = { scan: el('button', 'subtab', 'Start Scanning'), gifts: el('button', 'subtab', 'Claim Gifts'), history: el('button', 'subtab', 'Scan History') };
+    var subPA = { scan: el('div', 'subpanel'), gifts: el('div', 'subpanel'), history: el('div', 'subpanel') };
+    ['scan', 'gifts', 'history'].forEach(function (k) { subBarP.appendChild(subBtnP[k]); panelA.appendChild(subPA[k]); });
+    panelA.insertBefore(subBarP, subPA.scan);
+    var subCurP = sessionStorage.getItem('cf_pts_sub') || 'scan';
+    function showSubP(k) { subCurP = k; sessionStorage.setItem('cf_pts_sub', k); ['scan', 'gifts', 'history'].forEach(function (x) { subPA[x].style.display = x === k ? 'block' : 'none'; subBtnP[x].className = 'subtab' + (x === k ? ' on' : ''); }); }
+    ['scan', 'gifts', 'history'].forEach(function (k) { subBtnP[k].onclick = function () { showSubP(k); }; });
+    showSubP(subCurP);
+
+    // 2. Claim Gifts: target gifts with progress
+    c = subPA.gifts;
     var b2 = el('div', 'box'); b2.appendChild(el('h2', '', 'Target gifts'));
     var ms = S.milestones || [], max = ms.length ? ms[ms.length - 1].points : 1;
     var meter = el('div', 'meter'); var fill = el('div', 'fill'); fill.style.width = Math.min(100, S.lifetime / max * 100) + '%'; meter.appendChild(fill);
@@ -144,7 +157,8 @@ video{width:100%;max-height:300px;background:#000;border-radius:8px;display:none
     b2.appendChild(el('div', 'note', '')); b2.lastChild.id = 'msNote';
     c.appendChild(b2);
 
-    // 3. bulk scanner
+    // 3. Start Scanning: coupon scanner and code entry
+    c = subPA.scan;
     var b3 = el('div', 'box'); b3.appendChild(el('h2', '', 'Add points by scanning coupons'));
     b3.appendChild(el('p', 'hint', 'Scan the QR code or the barcode on each coupon. Points are added after each scan. Scan as many coupons as you like, then press Finish.'));
     var sb = el('div', 'bulk-buttons');
@@ -272,15 +286,25 @@ video{width:100%;max-height:300px;background:#000;border-radius:8px;display:none
 
 
 
-    // 6. recent activity (Points panel)
-    c = panelA;
-    var b6 = el('div', 'box'); b6.appendChild(el('h2', '', 'Recent points activity'));
-    if (!(S.history || []).length) b6.appendChild(el('p', 'hint', 'No activity yet. Scan your first coupon.'));
-    (S.history || []).forEach(function (x) {
-      var r = el('div', 'row'); r.appendChild(el('span', '', (x.type === 'scan' ? x.note : x.note || x.type) + ' \u00B7 ' + new Date(x.created_at).toLocaleDateString('en-IN')));
-      r.appendChild(el('span', x.points > 0 ? 'pos' : 'neg', (x.points > 0 ? '+' : '') + fmt(x.points))); b6.appendChild(r);
-    });
-    c.appendChild(b6);
+    // Scan History: passbook of points activity, newest first, with the balance after each entry
+    c = subPA.history;
+    var hist = S.history || [], bal = S.balance, prow = [];
+    hist.forEach(function (x) { prow.push({ t: x.created_at, pts: x.points, what: x.note || x.type, after: bal }); bal -= x.points; });
+    c.appendChild(el('p', 'hint', 'Every points movement, newest first. The balance column is the points you had after each entry.'));
+    if (!prow.length) c.appendChild(el('p', 'hint', 'No activity yet. Scan your first coupon.'));
+    else {
+      var ptb = el('table', 'ledger'); var ph = el('tr');
+      ['Date & time', 'Details', 'Credit', 'Debit', 'Balance'].forEach(function (h, k) { ph.appendChild(el('th', k > 1 ? 'n' : '', h)); }); ptb.appendChild(ph);
+      prow.forEach(function (e) {
+        var tr = el('tr'); tr.appendChild(el('td', '', new Date(e.t).toLocaleString('en-IN')));
+        var dt = el('td'); dt.appendChild(el('b', '', e.what)); tr.appendChild(dt);
+        tr.appendChild(el('td', 'n pos', e.pts > 0 ? '+' + fmt(e.pts) : ''));
+        tr.appendChild(el('td', 'n neg', e.pts < 0 ? fmt(-e.pts) : ''));
+        tr.appendChild(el('td', 'n', fmt(e.after)));
+        ptb.appendChild(tr);
+      });
+      c.appendChild(el('div', 'scroll')); c.lastChild.appendChild(ptb);
+    }
 
     // ----- handlers -----
     async function claim(m, bt) {
