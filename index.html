@@ -126,6 +126,14 @@ h1,h2,h3{line-height:1.25;margin-bottom:.75rem}
 .hero-wrap .hero{position:relative;z-index:2;width:100%;min-height:0;margin:0;padding:6rem 1.5rem;background:none;text-shadow:0 2px 14px rgba(0,0,0,.45)}
 .hero-wrap .hero>*{position:relative}
 @media (max-width:700px){.hero-wrap .hero{padding:4.5rem 1.2rem}}
+/* ===== Hero: sticky at top 0, fixed height, layers stacked by z-index ===== */
+.hero-track{position:relative;height:200vh;height:200svh}
+.hero-wrap{position:sticky;top:0;height:100vh;height:100svh;min-height:0;display:flex;align-items:center;justify-content:center;overflow:hidden;isolation:isolate;background:linear-gradient(135deg,#111,#1c2828 60%,#007777);color:#fff;z-index:1}
+.hero-wrap .banner{position:absolute;top:0;left:0;width:100%;height:100%;margin:0;padding:0;max-width:none;overflow:hidden;background:transparent;line-height:0;z-index:0}
+.hero-wrap .banner img{position:absolute;top:0;left:0;width:100%;height:100%;max-width:none;object-fit:cover;object-position:center;display:block}
+.hero-overlay{position:absolute;top:0;left:0;width:100%;height:100%;z-index:1;background:rgba(0,0,0,0.45);pointer-events:none}
+.hero-wrap .hero{position:relative;z-index:2;width:100%;margin:0;padding:6rem 1.5rem;min-height:0;background:none;text-shadow:0 2px 14px rgba(0,0,0,.45)}
+@media (max-width:700px){.hero-wrap .hero{padding:4.5rem 1.2rem}}
 </style>
 </head>
 <body>
@@ -147,6 +155,7 @@ h1,h2,h3{line-height:1.25;margin-bottom:.75rem}
   </nav>
 </header>
 <div class="announce" id="announce" style="display:none"></div>
+<div class="hero-track" id="heroTrack">
 <section class="hero-wrap" id="home">
   <div class="banner" id="banner"><img id="bannerImg" src="file_00000000539881f886a1dc386d8bd497.png" alt="ConFixed banner" onerror="document.getElementById('banner').style.display='none'">
     <div class="hero-overlay" id="heroOverlay"></div>
@@ -159,6 +168,7 @@ h1,h2,h3{line-height:1.25;margin-bottom:.75rem}
   <a id="heroBtn2" href="https://wa.me/918001513568" target="_blank" rel="noopener" class="btn wa">Chat on WhatsApp</a>
 </div>
 </section>
+</div>
 <div class="wrap" id="solSection">
   <h2 class="title" id="solTitle">Our <span>Solutions</span></h2>
   <div class="grid" id="solGrid"><div class="card"><div class="icon">🧱</div><h3>Wall Care and Paint</h3><p>Putty and cement paint for smooth, durable wall finishes.</p></div><div class="card"><div class="icon">🔲</div><h3>Tile &amp; Stone Fixing</h3><p>Adhesives and grouts for strong, long-lasting installations.</p></div><div class="card"><div class="icon">💧</div><h3>Waterproofing</h3><p>Protection for roofs, walls and damp-prone areas.</p></div><div class="card"><div class="icon">✨</div><h3>Tile and Stone Care</h3><p>Cleaning and care products that keep surfaces looking new.</p></div><div class="card"><div class="icon">🛠️</div><h3>Tools and Accessories</h3><p>Trowels, spacers, leveling clips and more for clean workmanship.</p></div></div>
@@ -219,18 +229,18 @@ h1,h2,h3{line-height:1.25;margin-bottom:.75rem}
 </script>
 <script>
 (function () {
-  var wrap = document.getElementById('home'), ov = document.getElementById('heroOverlay');
-  if (!wrap || !ov) return;
-  var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var track = document.getElementById('heroTrack'), hero = document.getElementById('home'), ov = document.getElementById('heroOverlay');
+  if (!track || !hero || !ov) return;
   var ticking = false;
   function update() {
     ticking = false;
-    var span = wrap.offsetHeight;
-    var p = span > 0 ? Math.min(1, Math.max(0, -wrap.getBoundingClientRect().top / span)) : 0;
-    ov.style.opacity = (0.5 + 0.5 * p).toFixed(3);
+    var span = track.offsetHeight - hero.offsetHeight;
+    var y = window.pageYOffset - track.offsetTop;
+    var p = span > 0 ? Math.min(1, Math.max(0, y / span)) : 0;
+    var alpha = 0.45 + 0.45 * p;
+    ov.style.background = 'rgba(0,0,0,' + alpha.toFixed(3) + ')';
   }
   function onScroll() { if (!ticking) { ticking = true; requestAnimationFrame(update); } }
-  if (reduce) { ov.style.opacity = '1'; return; }
   window.addEventListener('scroll', onScroll, { passive: true });
   window.addEventListener('resize', onScroll);
   update();
