@@ -1030,6 +1030,26 @@ async function adminReport({ request, env }) {
     gifts: Object.values(byGift), series: Object.values(S).sort((a, b) => a.bucket.localeCompare(b.bucket)), dealers });
 }
 
+// GET /api/admin/cash-payouts?month=YYYY-MM&dealer=all|CF-XXXXXX  -> every cash prize paid through dealers in the month (Indian time)
+async function adminCashPayouts({ request, env }) {
+  if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
+  const IST = 330 * 60000, sp = new URL(request.url).searchParams;
+  let month = sp.get('month') || '';
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) month = new Date(Date.now() + IST).toISOString().slice(0, 7);
+  const [y, m] = month.split('-').map(Number);
+  const start = Date.UTC(y, m - 1, 1) - IST, end = Date.UTC(y, m, 1) - IST;
+  const dl = clean(sp.get('dealer') || '', 20).toUpperCase();
+  const dealer = dl && dl !== 'ALL' ? dl : null;
+  const { results } = await env.DB.prepare(
+    `SELECT z.redeemed_at, z.amount_inr, z.code_hint, z.redeemed_by AS dealer_id, d.name, d.shop_name, d.phone,
+            p.name AS product, c.batch
+     FROM prizes z JOIN coupons c ON c.id = z.coupon_id JOIN products p ON p.id = c.product_id
+     LEFT JOIN dealers d ON d.dealer_id = z.redeemed_by
+     WHERE z.status = 'redeemed' AND z.redeemed_at >= ?1 AND z.redeemed_at < ?2 AND (?3 IS NULL OR z.redeemed_by = ?3)
+     ORDER BY z.redeemed_at LIMIT 5000`).bind(start, end, dealer).all();
+  return json({ month, dealer, rows: results });
+}
+
 // ---------- Custom email (admin, CMS module) ----------
 // Needs secrets EMAIL_API_KEY (Resend) and EMAIL_FROM, e.g.  ConFixed <info@yourdomain.com>
 const esc = (v) => String(v).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -1264,7 +1284,7 @@ async function adminClaimAct({ request, env }) {
   return json({ error: 'action must be fulfil or reject.' }, 400);
 }
 
-const REWARD_HANDLERS = new Set([handleManualPayout, adminPayouts, adminPayoutDealer, adminReceiptCreate, adminReceipts, adminReceipt, adminReceiptCancel, handlePrize, adminBatchAct, adminDealerProfile, adminSeoGet, adminSeoSave, adminSeoReset, handleSite, adminSiteGet, adminSiteSave, adminSiteReset, adminList, adminOverview, adminBatches, adminEmailSend, adminEmailLog, handleCatalog, handleImage, adminSeed, adminUploadImage, adminReport, handleClaim, adminClaimsList, adminClaimAct, handleScan, handleSummary, handleRedeem, adminProductsList, adminProductSave,
+const REWARD_HANDLERS = new Set([adminCashPayouts, handleManualPayout, adminPayouts, adminPayoutDealer, adminReceiptCreate, adminReceipts, adminReceipt, adminReceiptCancel, handlePrize, adminBatchAct, adminDealerProfile, adminSeoGet, adminSeoSave, adminSeoReset, handleSite, adminSiteGet, adminSiteSave, adminSiteReset, adminList, adminOverview, adminBatches, adminEmailSend, adminEmailLog, handleCatalog, handleImage, adminSeed, adminUploadImage, adminReport, handleClaim, adminClaimsList, adminClaimAct, handleScan, handleSummary, handleRedeem, adminProductsList, adminProductSave,
   adminGenerate, adminRedemptionsList, adminRedemptionAct, adminMilestonesList, adminMilestoneSave]);
 
 // ---------- Landing page content (editable from the CMS module) ----------
@@ -1499,6 +1519,7 @@ async function handlePing({ env }) {
     milestoneClaim: true, // present only in versions that have the milestone-claim route
     receipts: true, bulkPrizes: true,
     manualPayouts: true,
+    cashPayoutExport: true,
     noPointRedemption: true, // points can no longer be cashed out; milestone gifts remain
     dualCoupons: true, // separate cash-prize codes, dealer payout, batch delete/void
     milestoneClaimDeducts: claimDeducts(env),
@@ -1529,6 +1550,7 @@ const ROUTES = {
   'POST /api/admin/receipts/cancel': adminReceiptCancel,
   'POST /api/admin/batches': adminBatchAct,
   'GET /api/admin/dealer': adminDealerProfile,
+  'GET /api/admin/cash-payouts': adminCashPayouts,
   'POST /api/rewards/claim': handleClaim,
   'GET /api/admin/claims': adminClaimsList,
   'POST /api/admin/claims': adminClaimAct,
