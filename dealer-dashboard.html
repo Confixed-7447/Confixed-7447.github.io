@@ -126,6 +126,23 @@ video{width:100%;max-height:300px;background:#000;border-radius:8px;display:none
     var list = el('div', 'bulk'); list.id = 'scanList'; b3.appendChild(list);
     c.appendChild(b3);
 
+    // 3b. collapsible: cash prize payments and their settlement
+    var tx = el('details', 'box');
+    var txs = el('summary', '', 'Cash Prize Payments Transactions'); txs.style.cssText = 'font-weight:800;font-size:1.05rem;cursor:pointer'; tx.appendChild(txs);
+    var txList = S.payouts || [], pendingN = txList.filter(function (p) { return p.settlement === 'pending'; }).length;
+    tx.appendChild(el('p', 'hint', txList.length + ' payment(s) \u00B7 ' + pendingN + ' awaiting settlement by ConFixed'));
+    if (!txList.length) tx.appendChild(el('p', 'hint', 'No cash prize payments yet.'));
+    txList.forEach(function (p) {
+      var rw = el('div', 'row'); var d = el('div');
+      d.appendChild(el('b', '', inr(p.amount_inr) + ' \u00B7 ' + (p.contractor_ref || 'No reference')));
+      d.appendChild(el('small', '', new Date(p.redeemed_at).toLocaleString('en-IN') + ' \u00B7 ' + (p.product || '') + ' \u00B7 ' + (p.batch || '')));
+      rw.appendChild(d);
+      var st = p.settlement === 'cash' ? 'Paid in cash' : p.settlement === 'bill' ? 'Adjusted in bill' : 'Awaiting settlement';
+      rw.appendChild(el('span', p.settlement === 'pending' ? 'hint' : 'pos', st));
+      tx.appendChild(rw);
+    });
+    c.appendChild(tx);
+
     // 4. contractor cash prizes
     var b4 = el('div', 'box'); b4.appendChild(el('h2', '', 'Pay a contractor\u2019s cash prize'));
     b4.appendChild(el('p', 'hint', 'Ask the contractor for the secret prize code under the scratch label, check it, pay the cash, then confirm.'));
@@ -133,6 +150,7 @@ video{width:100%;max-height:300px;background:#000;border-radius:8px;display:none
     var pcheck = el('button', 'dark', 'Check prize'); b4.appendChild(pcheck);
     var pscan = el('button', '', 'Scan prize code with camera'); pscan.style.marginLeft = '.4rem'; b4.appendChild(pscan);
     var pvideo = el('video'); pvideo.setAttribute('playsinline', ''); pvideo.muted = true; b4.appendChild(pvideo);
+    var pref = el('input'); pref.placeholder = 'Contractor / project reference (recommended)'; b4.appendChild(pref);
     var pStream = null;
     function stopPrizeCam() { window.__camOn = false; if (pStream) { pStream.getTracks().forEach(function (x) { x.stop(); }); pStream = null; } pvideo.style.display = 'none'; pscan.textContent = 'Scan prize code with camera'; }
     pscan.onclick = async function () {
@@ -241,8 +259,8 @@ video{width:100%;max-height:300px;background:#000;border-radius:8px;display:none
     pok.onclick = async function () {
       if (!pending) return; pok.disabled = true;
       try {
-        var r = await api('POST', '/api/rewards/prize', { code: pending, confirm: true });
-        if (r.ok && r.data.confirmed) { note('prizeNote', 'Recorded: ' + inr(r.data.amountInr) + ' paid to the contractor.', true); pin.value = ''; pconf.style.display = 'none'; await reload(); }
+        var r = await api('POST', '/api/rewards/prize', { code: pending, confirm: true, reference: pref.value });
+        if (r.ok && r.data.confirmed) { note('prizeNote', 'Recorded: ' + inr(r.data.amountInr) + ' paid to the contractor.', true); pin.value = ''; pref.value = ''; pconf.style.display = 'none'; await reload(); }
         else note('prizeNote', (r.data && r.data.error) || 'Could not record the payment.', false);
       } catch (e) { note('prizeNote', 'Network error. Please try again.', false); }
       pok.disabled = false;
@@ -254,7 +272,7 @@ video{width:100%;max-height:300px;background:#000;border-radius:8px;display:none
     try {
       var r = await api('GET', '/api/rewards/summary');
       if (!r.ok) { showErr(r.data.error || 'Could not load your dashboard. Please refresh.'); return; }
-      S = r.data; render();
+      S = r.data; var pr2 = await api('GET', '/api/rewards/my-payouts'); S.payouts = pr2.ok ? pr2.data.payouts : []; render();
     } catch (e) { /* login redirect */ }
   }
 
@@ -270,8 +288,9 @@ video{width:100%;max-height:300px;background:#000;border-radius:8px;display:none
     if (window.__camOn || document.hidden) return;
     try {
       var r = await api('GET', '/api/rewards/summary'); if (!r.ok) return;
-      var key = r.data.balance + '|' + r.data.lifetime + '|' + (r.data.history || []).length + '|' + (r.data.manualPayouts || []).length;
-      if (key !== lastKey && lastKey !== '') { S = r.data; render(); }
+      var pr = await api('GET', '/api/rewards/my-payouts'); var plist = pr.ok ? pr.data.payouts : [];
+      var key = r.data.balance + '|' + r.data.lifetime + '|' + (r.data.history || []).length + '|' + JSON.stringify(plist);
+      if (key !== lastKey && lastKey !== '') { S = r.data; S.payouts = plist; render(); }
       lastKey = key;
     } catch (e) {}
   }, 30000);
