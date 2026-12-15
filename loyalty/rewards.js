@@ -60,9 +60,9 @@
     $('cashTotal').textContent = '\u20B9' + fmt(cp.inr); $('cashSettled').textContent = '\u20B9' + fmt(cp.settledInr || 0); $('cashPending').textContent = '\u20B9' + fmt(cp.pendingInr || 0);
     var rl = $('rcptList'); rl.innerHTML = '';
     (S.receipts || []).forEach(function (x) { var r = el('div', 'row'); r.appendChild(el('span', '', 'Receipt ' + x.id + ' \u00B7 ' + new Date(x.created_at).toLocaleDateString('en-IN') + ' \u00B7 ' + (x.method === 'paid_to_dealer' ? 'paid to you' : 'adjusted in your bill'))); r.appendChild(el('span', 'pos', '\u20B9' + fmt(x.total_inr))); rl.appendChild(r); });
+    var mpl = $('mpList'); if (mpl) { mpl.innerHTML = ''; (S.manualPayouts || []).forEach(function (x) { var r = el('div', 'row'); r.appendChild(el('span', '', new Date(x.created_at).toLocaleDateString('en-IN') + ' \u00B7 ' + x.contractor_name + (x.product ? ' \u00B7 ' + x.product : '') + (x.phone ? ' \u00B7 ' + x.phone : ''))); r.appendChild(el('span', 'pos', '\u20B9' + fmt(x.amount_inr))); mpl.appendChild(r); }); }
     var cl = $('cashList'); cl.innerHTML = '';
     (S.recentPrizes || []).forEach(function (x) { var r = el('div', 'row'); r.appendChild(el('span', '', new Date(x.redeemed_at).toLocaleDateString('en-IN') + ' \u00B7 cash prize paid')); r.appendChild(el('span', 'pos', '\u20B9' + fmt(x.amount_inr))); cl.appendChild(r); });
-    updateValue();
   }
 
   function celebrate(list) {
@@ -82,7 +82,8 @@
     var r = await api('GET', '/api/rewards/summary');
     if (r.status === 401) { location.replace('dealer-login.html'); return; }
     if (r.status !== 200) { root.style.display = 'block'; note('scanNote', r.data.error || 'Could not load rewards.', 'err'); return; }
-    S = r.data; root.style.display = 'block'; render();
+    S = r.data; root.style.display = 'block';
+    try { render(); } catch (e) { note('scanNote', 'Some dashboard parts could not be drawn: ' + e.message, 'err'); console.error(e); }
     celebrate(S.milestones.filter(function (m) { return S.newlyUnlocked.indexOf(m.id) >= 0; }));
     var pend = sessionStorage.getItem('cf_pending_code'); if (pend) { sessionStorage.removeItem('cf_pending_code'); submit(pend); }
   }
@@ -240,5 +241,16 @@
     b.disabled = false;
   };
 
+  // ---------- Record a cash payout to a contractor (manual entry, no prize code needed) ----------
+  $('mpForm').onsubmit = async function (e) {
+    e.preventDefault(); var b = $('mpBtn'); b.disabled = true; note('mpNote', 'Saving\u2026', 'ok');
+    try {
+      var r = await api('POST', '/api/rewards/payouts', { contractorName: $('mpName').value, phone: $('mpPhone').value, amountInr: Number($('mpAmt').value), product: $('mpProd').value, note: $('mpRef').value });
+      if (r.status === 201) { note('mpNote', 'Recorded \u20B9' + fmt(r.data.amountInr) + ' paid to ' + r.data.contractorName + '.', 'ok'); $('mpForm').reset(); await load(); }
+      else if (r.status === 401) location.replace('dealer-login.html');
+      else note('mpNote', r.data.error || 'Could not record the payout.', 'err');
+    } catch (err) { note('mpNote', 'Network error. Please try again.', 'err'); }
+    b.disabled = false;
+  };
   load();
 })();
