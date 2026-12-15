@@ -157,7 +157,7 @@ video{width:100%;max-height:300px;background:#000;border-radius:8px;display:none
       d.appendChild(el('b', '', inr(p.amount_inr) + ' \u00B7 ' + (p.contractor_ref || 'No reference')));
       d.appendChild(el('small', '', new Date(p.redeemed_at).toLocaleString('en-IN') + ' \u00B7 ' + (p.product || '') + ' \u00B7 ' + (p.batch || '')));
       rw.appendChild(d);
-      var st = p.settlement === 'cash' ? 'Paid in cash' : p.settlement === 'bill' ? 'Adjusted in bill' : 'Awaiting settlement';
+      var st = p.settlement === 'cash' ? 'Paid in cash' : 'Awaiting settlement';
       rw.appendChild(el('span', p.settlement === 'pending' ? 'hint' : 'pos', st));
       tx.appendChild(rw);
     });
