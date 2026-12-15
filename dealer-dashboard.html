@@ -47,6 +47,7 @@ video{width:100%;max-height:300px;background:#000;border-radius:8px;display:none
 .panel-cash{border-top:6px solid #b8860b;background:#fffdf5;padding:.6rem;border-radius:12px}
 .panel-cash .box{border-top-color:#b8860b}
 .panel-cash .box h2{color:#5c4700}
+.meter-wrap{position:relative}
 </style>
 </head>
 <body>
@@ -149,16 +150,19 @@ video{width:100%;max-height:300px;background:#000;border-radius:8px;display:none
     c = panelB;
     var cl = S.claims || { payouts: [], totals: { payouts: 0, claimed: 0, approved: 0 } }, ct = cl.totals;
     var cb = el('div', 'box'); cb.appendChild(el('h2', '', 'Contractor payouts & claims'));
-    function chartBar(label, val, max, color) {
-      var w = el('div', ''); w.style.margin = '.5rem 0';
-      var top = el('div', ''); top.style.cssText = 'display:flex;justify-content:space-between;font-size:.9rem'; top.appendChild(el('span', '', label)); top.appendChild(el('b', '', inr(val))); w.appendChild(top);
-      var track = el('div', ''); track.style.cssText = 'height:14px;background:#e3eaea;border-radius:8px;overflow:hidden';
-      var fill = el('div', ''); fill.style.cssText = 'height:100%;background:' + color + ';width:' + (max > 0 ? Math.min(100, val / max * 100) : 0) + '%;transition:width .6s'; track.appendChild(fill); w.appendChild(track); return w;
-    }
-    var chartMax = Math.max(ct.payouts, 1);
-    cb.appendChild(chartBar('Total dealer payouts', ct.payouts, chartMax, '#8a6d00'));
-    cb.appendChild(chartBar('Claimed (pending + approved)', ct.claimed, chartMax, '#009999'));
-    cb.appendChild(chartBar('Approved by ConFixed', ct.approved, chartMax, '#25D366'));
+    var cMin = cl.minClaim || 500, cTot = Math.max(ct.payouts, 1);
+    var cm = el('div', 'meter-wrap');
+    var cmTrack = el('div', 'meter'); cmTrack.style.margin = '2.2rem 14px 2.4rem';
+    function layer(pct, color, z) { var f2 = el('div', 'fill'); f2.style.cssText = 'position:absolute;left:0;top:0;height:100%;width:' + Math.min(100, pct) + '%;background:' + color + ';border-radius:10px;z-index:' + z + ';transition:width .8s'; return f2; }
+    cmTrack.appendChild(layer(ct.payouts > 0 ? 100 : 0, '#e8dcaa', 1));
+    cmTrack.appendChild(layer(ct.payouts > 0 ? ct.claimed / cTot * 100 : 0, '#009999', 2));
+    cmTrack.appendChild(layer(ct.payouts > 0 ? ct.approved / cTot * 100 : 0, '#25D366', 3));
+    var cmMark = el('div', 'mark on'); cmMark.style.cssText = 'left:' + Math.min(100, cMin / cTot * 100) + '%;z-index:4'; cmMark.appendChild(el('i', '', '\u20B9')); cmMark.appendChild(el('span', '', 'min ' + fmt(cMin))); cmTrack.appendChild(cmMark);
+    cm.appendChild(cmTrack);
+    cb.appendChild(cm);
+    var legend = el('div', 'hint'); legend.innerHTML = '<span style="color:#8a6d00">\u25A0</span> Accumulated: <b>' + inr(ct.payouts) + '</b> &nbsp; <span style="color:#009999">\u25A0</span> Claimed: <b>' + inr(ct.claimed) + '</b> &nbsp; <span style="color:#25D366">\u25A0</span> Approved: <b>' + inr(ct.approved) + '</b>';
+    cb.appendChild(legend);
+    cb.appendChild(el('p', 'hint', 'Claims must be at least ' + inr(cMin) + ' each. Each claim notifies ConFixed immediately.'));
     var lfN = el('input'); lfN.placeholder = 'Contractor / applicator name'; var lfP = el('input'); lfP.placeholder = 'Phone (optional)'; lfP.type = 'tel';
     var lfA = el('input'); lfA.placeholder = 'Amount paid (\u20B9)'; lfA.type = 'number'; lfA.min = 1; var lfPr = el('input'); lfPr.placeholder = 'Product / project (optional)'; var lfR = el('input'); lfR.placeholder = 'Reference / note (optional)';
     var lfBtn = el('button', '', 'Log payout to contractor'); cb.appendChild(el('p', 'hint', 'Log each cash payment you make to a contractor, then claim it for company approval.'));
@@ -169,7 +173,8 @@ video{width:100%;max-height:300px;background:#000;border-radius:8px;display:none
       d.appendChild(el('b', '', inr(p.amount_inr) + ' \u00B7 ' + p.contractor_name + (p.product ? ' \u00B7 ' + p.product : '')));
       d.appendChild(el('small', '', new Date(p.created_at).toLocaleDateString('en-IN') + (p.note ? ' \u00B7 ' + p.note : '')));
       rw.appendChild(d);
-      if (!p.claim_id) { var cbtn = el('button', 'sm', 'Claim payout'); cbtn.onclick = async function () { cbtn.disabled = true; var r = await api('POST', '/api/rewards/claims', { payoutId: p.id }); if (r.status === 201) { toast('Claim submitted for approval'); await reload(); } else { note('lpNote', (r.data && r.data.error) || 'Could not submit the claim.', false); cbtn.disabled = false; } }; rw.appendChild(cbtn); }
+      if (!p.claim_id && p.amount_inr < cMin) rw.appendChild(el('span', 'hint', 'Below minimum claim'));
+      else if (!p.claim_id) { var cbtn = el('button', 'sm', 'Claim payout'); cbtn.onclick = async function () { cbtn.disabled = true; var r = await api('POST', '/api/rewards/claims', { payoutId: p.id }); if (r.status === 201) { toast('Claim submitted for approval'); await reload(); } else { note('lpNote', (r.data && r.data.error) || 'Could not submit the claim.', false); cbtn.disabled = false; } }; rw.appendChild(cbtn); }
       else rw.appendChild(el('span', p.claim_status === 'approved' ? 'pos' : p.claim_status === 'rejected' ? 'neg' : 'hint', 'Claim: ' + p.claim_status));
       lfList.appendChild(rw);
     });
