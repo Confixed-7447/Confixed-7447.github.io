@@ -6,7 +6,7 @@
 <link rel="apple-touch-icon" href="/1796315458319.png">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="robots" content="noindex, nofollow">
-<title>Loyalty &amp; Rewards | ConFixed (v8)</title>
+<title>Loyalty &amp; Rewards | ConFixed (v9)</title>
 <style>
 :root{--teal:#009999;--teal-d:#007777;--black:#111;--bg:#f4f8f8;--red:#c0392b;--line:#e3eaea;--gray:#555}
 *{box-sizing:border-box;margin:0;padding:0}
@@ -277,9 +277,47 @@ window.P = (function () {
     ms();
   }
 
+  // ---------- Dealer cash payouts: review and settle ----------
+  function payouts(v) {
+    var st = sel([['pending', 'Awaiting settlement'], ['cash', 'Paid in cash'], ['bill', 'Adjusted in bill'], ['all', 'All']], 'pending');
+    var bar = el('div', 'bar'); bar.appendChild(field('Show', st)); v.appendChild(bar);
+    var box = P.box(), list = el('div'); box.appendChild(list); v.appendChild(box);
+    async function settle(x, action) {
+      var lab = action === 'cash' ? 'PAID IN CASH' : 'ADJUSTED IN BILL';
+      var note = prompt('Confirm: mark ' + P.inr(x.amount_inr) + ' as ' + lab + '?\nOptional note (e.g. receipt or bill number). Press Cancel to stop.', ''); if (note === null) return;
+      var r = await P.api('POST', '/api/admin/prize-settle', { id: x.id, action: action, note: note });
+      r.ok ? (P.say('Marked ' + lab.toLowerCase() + '.', true), load()) : P.say(r.data.error || 'Failed', false);
+    }
+    async function load() {
+      var r = await P.api('GET', '/api/admin/prize-payouts?status=' + st.value), a = r.data.payouts || []; list.innerHTML = '';
+      if (!a.length) return empty(list, 'Nothing here.');
+      var tot = a.reduce(function (s, x) { return s + x.amount_inr; }, 0);
+      list.appendChild(el('p', 'note', a.length + ' payout(s) \u00B7 ' + P.inr(tot) + ' shown'));
+      a.forEach(function (x) {
+        var row = el('div', 'row'), i = el('div');
+        i.appendChild(el('b', '', P.inr(x.amount_inr) + ' \u00B7 ' + (x.contractor_ref || 'no reference') + ' \u00B7 ' + (x.product || '')));
+        i.appendChild(el('small', '', P.date(x.redeemed_at) + ' \u00B7 ' + (x.shop_name || '') + ' (' + (x.name || '') + ', ' + x.dealer_id + ') \u00B7 ' + (x.phone || '')));
+        var t2 = el('small');
+        t2.appendChild(tag(x.settlement === 'cash' ? 'Paid in cash' : x.settlement === 'bill' ? 'Adjusted in bill' : 'Awaiting settlement', x.settlement === 'pending' ? 'warn' : 'on'));
+        if (x.settled_at) t2.appendChild(tag(P.date(x.settled_at)));
+        if (x.settle_note) t2.appendChild(tag(x.settle_note));
+        i.appendChild(t2); row.appendChild(i);
+        if (x.settlement === 'pending') {
+          var a2 = el('div', 'acts');
+          a2.appendChild(btn('Paid in cash', '', function () { settle(x, 'cash'); }));
+          a2.appendChild(btn('Adjusted in bill', 'dark', function () { settle(x, 'bill'); }));
+          row.appendChild(a2);
+        }
+        list.appendChild(row);
+      });
+    }
+    st.onchange = load; load();
+  }
+
   window.LOYALTY = { key: 'cf_loyalty', title: 'Loyalty & Rewards', verify: '/api/admin/overview', tabs: [
     { id: 'overview', label: 'Overview', render: overview }, { id: 'dealers', label: 'Dealers', render: dealers }, { id: 'coupons', label: 'Coupons', render: coupons },
     { id: 'redemptions', label: 'Redemptions', render: redemptions }, { id: 'receipts', label: 'Payouts & Receipts', render: function (v) { window.renderReceipts(v); } }, { id: 'milestones', label: 'Milestones & Claims', render: milestones },
+    { id: 'payouts', label: 'Dealer Payouts', render: payouts },
     { id: 'reports', label: 'Reports', render: function (v) { window.renderReports(v); } }] };
 })();
 ;
@@ -362,12 +400,13 @@ window.P = (function () {
       await P.loadScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js');
       await P.loadScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js');
       var rows = r.data.rows || [], total = rows.reduce(function (s, x) { return s + x.amount_inr; }, 0);
+      var sumOf = function (k) { return rows.filter(function (x) { return x.settlement === k; }).reduce(function (s, x) { return s + x.amount_inr; }, 0); };
       var who = dealerId === 'ALL' ? 'All dealers' : (rows[0] ? rows[0].name + ' (' + rows[0].dealer_id + ')' : dealerId);
       var doc = new window.jspdf.jsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4' });
       var L = function (s) { return String(s == null ? '' : s).replace(/[^\x20-\x7E\u00A0-\u00FF]/g, '?'); };
       doc.setFontSize(15); doc.text(L('Loyalty Cash Payments - ' + mo + ' - ' + who), 40, 40);
       doc.setFontSize(9); doc.setTextColor(100); doc.text('Generated ' + new Date().toLocaleString('en-IN') + ' (amounts in Rs.)', 40, 56); doc.setTextColor(0);
-      doc.autoTable({ startY: 70, head: [['Cash prizes paid', 'Total amount (Rs.)']], body: [[rows.length, total.toLocaleString('en-IN')]], headStyles: { fillColor: [0, 153, 153] }, styles: { fontSize: 10 }, margin: { left: 40, right: 40 }, tableWidth: 300 });
+      doc.autoTable({ startY: 70, head: [['Cash prizes paid', 'Total (Rs.)', 'Paid in cash (Rs.)', 'Adjusted in bill (Rs.)', 'Awaiting settlement (Rs.)']], body: [[rows.length, total.toLocaleString('en-IN'), sumOf('cash').toLocaleString('en-IN'), sumOf('bill').toLocaleString('en-IN'), sumOf('pending').toLocaleString('en-IN')]], headStyles: { fillColor: [0, 153, 153] }, styles: { fontSize: 10 }, margin: { left: 40, right: 40 } });
       var y = doc.lastAutoTable.finalY + 16;
       if (dealerId === 'ALL') {
         var per = {}; rows.forEach(function (x) { var k = x.dealer_id; per[k] = per[k] || { name: x.name, shop: x.shop_name, n: 0, inr: 0 }; per[k].n++; per[k].inr += x.amount_inr; });
@@ -375,8 +414,8 @@ window.P = (function () {
         doc.autoTable({ startY: y, head: [['Dealer ID', 'Name', 'Shop', 'Prizes', 'Amount (Rs.)']], body: body, headStyles: { fillColor: [0, 153, 153] }, styles: { fontSize: 9 }, margin: { left: 40, right: 40 } });
         y = doc.lastAutoTable.finalY + 16;
       }
-      doc.autoTable({ startY: y, head: [['Date', 'Dealer ID', 'Dealer', 'Shop', 'Phone', 'Product', 'Batch', 'Code ends', 'Amount (Rs.)']],
-        body: rows.map(function (x) { return [new Date(x.redeemed_at).toLocaleString('en-IN'), x.dealer_id, L(x.name), L(x.shop_name), L(x.phone), L(x.product), L(x.batch), x.code_hint, x.amount_inr.toLocaleString('en-IN')]; }),
+      doc.autoTable({ startY: y, head: [['Date', 'Dealer ID', 'Dealer', 'Shop', 'Reference', 'Product', 'Batch', 'Settlement', 'Amount (Rs.)']],
+        body: rows.map(function (x) { return [new Date(x.redeemed_at).toLocaleString('en-IN'), x.dealer_id, L(x.name), L(x.shop_name), L(x.contractor_ref || ''), L(x.product), L(x.batch), x.settlement === 'cash' ? 'Paid in cash' : x.settlement === 'bill' ? 'Adjusted in bill' : 'Awaiting', x.amount_inr.toLocaleString('en-IN')]; }),
         headStyles: { fillColor: [0, 153, 153] }, styles: { fontSize: 8 }, margin: { left: 40, right: 40 } });
       var pages = doc.getNumberOfPages(); for (var i = 1; i <= pages; i++) { doc.setPage(i); doc.setFontSize(8); doc.text('ConFixed Buildochem - page ' + i + ' of ' + pages, 40, doc.internal.pageSize.getHeight() - 20); }
       doc.save('cash-payments-' + mo + '-' + (dealerId === 'ALL' ? 'all-dealers' : dealerId) + '.pdf');
