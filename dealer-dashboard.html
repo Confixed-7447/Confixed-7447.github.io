@@ -176,10 +176,15 @@ video{width:100%;max-height:300px;background:#000;border-radius:8px;display:none
 
     // Contractor Cash: three sub-tabs
     var subBar = el('div', 'subtabs');
-    var subBtn = { scan: el('button', 'subtab', 'Scan Price Code'), claim: el('button', 'subtab', 'Claim Cash'), ledger: el('button', 'subtab', 'Cash Transactions') };
+    var subBtn = { scan: el('button', 'subtab', 'Scan Prize Code'), claim: el('button', 'subtab', 'Claim Cash'), ledger: el('button', 'subtab', 'Cash Transactions') };
     var subP = { scan: el('div', 'subpanel'), claim: el('div', 'subpanel'), ledger: el('div', 'subpanel') };
     ['scan', 'claim', 'ledger'].forEach(function (k) { subBar.appendChild(subBtn[k]); panelB.appendChild(subP[k]); });
-    panelB.insertBefore(subBar, panelB.firstChild);
+    // persistent header, same layout as the points balance box: Available to claim, visible on every tab
+    var cashHead = el('div', 'box'); cashHead.appendChild(el('h2', '', 'Available to claim'));
+    var cashHeadAmt = el('div', 'big', inr((S.cashClaims && S.cashClaims.available) || 0)); cashHead.appendChild(cashHeadAmt);
+    cashHead.appendChild(el('p', 'hint', 'Scanned cash less claims waiting or approved'));
+    panelB.insertBefore(cashHead, panelB.firstChild);
+    panelB.insertBefore(subBar, cashHead.nextSibling);
     var subCur = sessionStorage.getItem('cf_cash_sub') || 'claim';
     function showSub(k) { subCur = k; sessionStorage.setItem('cf_cash_sub', k); ['scan', 'claim', 'ledger'].forEach(function (x) { subP[x].style.display = x === k ? 'block' : 'none'; subBtn[x].className = 'subtab' + (x === k ? ' on' : ''); }); }
     ['scan', 'claim', 'ledger'].forEach(function (k) { subBtn[k].onclick = function () { showSub(k); }; });
@@ -188,7 +193,7 @@ video{width:100%;max-height:300px;background:#000;border-radius:8px;display:none
     // 3a. Claim Cash: available amount and the claim form
     c = subP.claim;
     var cc = S.cashClaims || { accumulated: 0, pending: 0, approved: 0, claimed: 0, available: 0, minClaim: 100, claims: [] };
-    var cw = el('div', 'box'); cw.appendChild(el('h2', '', 'Scanned cash & claims'));
+    var cw = el('div', 'box'); cw.appendChild(el('h2', '', 'Claim your cash'));
     var big = el('div', ''); big.style.cssText = 'text-align:center;padding:.8rem 0 .6rem';
     big.appendChild(el('div', '', 'Available to claim'));
     var bigAmt = el('div', ''); bigAmt.style.cssText = 'font-size:2.6rem;font-weight:900;color:#1f2a44;line-height:1.1'; bigAmt.textContent = inr(cc.available); big.appendChild(bigAmt);
