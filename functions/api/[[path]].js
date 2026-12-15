@@ -1081,14 +1081,18 @@ async function adminCashPayouts({ request, env }) {
   const start = Date.UTC(y, m - 1, 1) - IST, end = Date.UTC(y, m, 1) - IST;
   const dl = clean(sp.get('dealer') || '', 20).toUpperCase();
   const dealer = dl && dl !== 'ALL' ? dl : null;
+  // basis=settled: count a payout in the month it was marked (Paid in cash / Adjusted in bill). default: month of payment.
+  const dateCol = sp.get('basis') === 'settled' ? 'z.settled_at' : 'z.redeemed_at';
+  const settle = ['cash', 'bill'].includes(sp.get('settlement')) ? sp.get('settlement') : null;
   const { results } = await env.DB.prepare(
     `SELECT z.redeemed_at, z.amount_inr, z.code_hint, z.redeemed_by AS dealer_id, d.name, d.shop_name, d.phone,
             p.name AS product, c.batch, z.settlement, z.contractor_ref
      FROM prizes z JOIN coupons c ON c.id = z.coupon_id JOIN products p ON p.id = c.product_id
      LEFT JOIN dealers d ON d.dealer_id = z.redeemed_by
-     WHERE z.status = 'redeemed' AND z.redeemed_at >= ?1 AND z.redeemed_at < ?2 AND (?3 IS NULL OR z.redeemed_by = ?3)
-     ORDER BY z.redeemed_at LIMIT 5000`).bind(start, end, dealer).all();
-  return json({ month, dealer, rows: results });
+     WHERE z.status = 'redeemed' AND ${dateCol} >= ?1 AND ${dateCol} < ?2 AND (?3 IS NULL OR z.redeemed_by = ?3)
+       AND (?4 IS NULL OR z.settlement = ?4)
+     ORDER BY ${dateCol} LIMIT 5000`).bind(start, end, dealer, settle).all();
+  return json({ month, dealer, basis: dateCol === 'z.settled_at' ? 'settled' : 'paid', settlement: settle, rows: results });
 }
 
 // ---------- Custom email (admin, CMS module) ----------
@@ -1562,6 +1566,7 @@ async function handlePing({ env }) {
     manualPayouts: true,
     cashPayoutExport: true,
     dealerPayoutSettlement: true,
+    expenseReport: true,
     noPointRedemption: true, // points can no longer be cashed out; milestone gifts remain
     dualCoupons: true, // separate cash-prize codes, dealer payout, batch delete/void
     milestoneClaimDeducts: claimDeducts(env),
