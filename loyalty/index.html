@@ -6,7 +6,7 @@
 <link rel="apple-touch-icon" href="/1796315458319.png">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="robots" content="noindex, nofollow">
-<title>Loyalty &amp; Rewards | ConFixed (v7)</title>
+<title>Loyalty &amp; Rewards | ConFixed (v8)</title>
 <style>
 :root{--teal:#009999;--teal-d:#007777;--black:#111;--bg:#f4f8f8;--red:#c0392b;--line:#e3eaea;--gray:#555}
 *{box-sizing:border-box;margin:0;padding:0}
@@ -42,6 +42,8 @@ button.b,a.b{display:inline-block;font:inherit;font-weight:700;border:0;border-r
 .note{color:var(--gray);font-size:.82rem;margin-top:.5rem}.warnbox{background:#fff7e0;border-left:4px solid #e0a800;padding:.7rem 1rem;border-radius:6px;margin-bottom:1rem;font-size:.9rem}
 .share{height:10px;border-radius:6px;background:#e3eaea;overflow:hidden;margin:.4rem 0}.share i{display:block;height:100%;background:var(--teal)}
 @media print{.top,.side,.bar,.no-print{display:none}}
+
+@media print{body.rcpt .top,body.rcpt .side,body.rcpt .no-print,body.rcpt .rc-hide,body.rcpt main h1{display:none!important}body.rcpt main{padding:0;max-width:none}body.rcpt .box{box-shadow:none;border:0}}
 </style>
 </head>
 <body>
@@ -143,7 +145,7 @@ window.P = (function () {
     v.appendChild(P.cards([['Dealers', P.n(d.dealers.total)], ['Active dealers', P.n(d.dealers.active)], ['Waiting for approval', P.n(d.dealers.pending), d.dealers.pending > 0],
       ['Coupons issued', P.n(d.coupons.total)], ['Coupons used', P.n(d.coupons.used)], ['Scans today', P.n(d.today.scans)], ['Points issued today', P.n(d.today.pts)],
       ['Redemptions to process', P.n(d.pendingRedemptions.n) + ' (' + P.inr(d.pendingRedemptions.inr) + ')', d.pendingRedemptions.n > 0], ['Gift claims to deliver', P.n(d.pendingClaims), d.pendingClaims > 0]]));
-    var b = P.box('Go to'); [['Review dealers', '#dealers'], ['Coupons & batches', '#coupons'], ['Process redemptions', '#redemptions'], ['Gift claims', '#milestones'], ['Reports', '#reports']].forEach(function (x) { var a = el('a', 'b', x[0]); a.href = x[1]; a.style.cssText = 'margin:0 .5rem .5rem 0'; b.appendChild(a); });
+    var b = P.box('Go to'); [['Review dealers', '#dealers'], ['Coupons & batches', '#coupons'], ['Process redemptions', '#redemptions'], ['Gift claims', '#milestones'], ['Payouts & receipts', '#receipts'], ['Reports', '#reports']].forEach(function (x) { var a = el('a', 'b', x[0]); a.href = x[1]; a.style.cssText = 'margin:0 .5rem .5rem 0'; b.appendChild(a); });
     v.appendChild(b);
   }
 
@@ -157,7 +159,7 @@ window.P = (function () {
       var r = await P.api('GET', '/api/admin/dealer?id=' + encodeURIComponent(d.dealer_id)); pbox.innerHTML = ''; if (!r.ok) return P.say(r.data.error || 'Could not load the profile.', false);
       var x = r.data, b = P.box('Profile: ' + x.dealer.shop_name + ' (' + x.dealer.dealer_id + ')');
       b.appendChild(el('p', 'note', x.dealer.name + ' \u00B7 ' + x.dealer.phone + ' \u00B7 ' + x.dealer.address + ' \u00B7 ' + x.dealer.status));
-      b.appendChild(P.cards([['Cash distributed through this dealer', P.inr(x.cashDistributed.inr)], ['Cash prizes paid', P.n(x.cashDistributed.count)], ['Points balance', P.n(x.balance)], ['Points earned (total)', P.n(x.lifetime)], ['Coupons scanned', P.n(x.couponsScanned)], ['Gift claims', P.n(x.giftClaims)]]));
+      b.appendChild(P.cards([['Cash distributed through this dealer', P.inr(x.cashDistributed.inr)], ['Cash prizes paid', P.n(x.cashDistributed.count)], ['Settled by receipts', P.inr(x.cashDistributed.settled || 0)], ['Waiting for settlement', P.inr(x.cashDistributed.pending || 0)], ['Points balance', P.n(x.balance)], ['Points earned (total)', P.n(x.lifetime)], ['Coupons scanned', P.n(x.couponsScanned)], ['Gift claims', P.n(x.giftClaims)]]));
       b.appendChild(el('h2', '', 'Recent cash prizes paid'));
       b.appendChild(x.recentPrizes.length ? P.table(['Paid on', 'Amount', 'Product', 'Batch', 'Code ends'], x.recentPrizes.map(function (z) { return [P.date(z.redeemed_at), P.inr(z.amount_inr), z.product, z.batch || '', z.code_hint]; }), 1) : el('p', '', 'No cash prizes paid through this dealer yet.'));
       b.appendChild(el('h2', '', 'Recent points activity'));
@@ -277,7 +279,7 @@ window.P = (function () {
 
   window.LOYALTY = { key: 'cf_loyalty', title: 'Loyalty & Rewards', verify: '/api/admin/overview', tabs: [
     { id: 'overview', label: 'Overview', render: overview }, { id: 'dealers', label: 'Dealers', render: dealers }, { id: 'coupons', label: 'Coupons', render: coupons },
-    { id: 'redemptions', label: 'Redemptions', render: redemptions }, { id: 'milestones', label: 'Milestones & Claims', render: milestones },
+    { id: 'redemptions', label: 'Redemptions', render: redemptions }, { id: 'receipts', label: 'Payouts & Receipts', render: function (v) { window.renderReceipts(v); } }, { id: 'milestones', label: 'Milestones & Claims', render: milestones },
     { id: 'reports', label: 'Reports', render: function (v) { window.renderReports(v); } }] };
 })();
 ;
@@ -349,6 +351,40 @@ window.P = (function () {
     var dl = el('div', 'bar no-print'); dl.style.display = 'none';
     [['Download Excel', toExcel], ['Download PDF', toPdf], ['Download CSV', toCsv]].forEach(function (x) { var b = el('button', 'b dark', x[0]); b.onclick = async function () { b.disabled = true; try { await x[1](R); } catch (e) { P.say(e.message.indexOf('Could not load') === 0 ? 'Could not load the export library. Check your internet connection.' : 'Export failed: ' + e.message, false); } b.disabled = false; }; dl.appendChild(b); });
     v.appendChild(dl); var out = el('div'); v.appendChild(out);
+    // ---- cash payment PDF (scanned cash prizes paid through dealers) ----
+    var cb = el('div', 'bar no-print'); cb.style.marginTop = '.6rem';
+    var cnote = el('span', 'note', 'Cash payments PDF (scanned cash prizes paid through dealers). Choose Monthly and a month first.');
+    var dlyB = el('button', 'b dark', 'Dealer monthly PDF'), allB = el('button', 'b dark', 'All dealers monthly PDF');
+    function month() { if (period.value !== 'month') throw new Error('Choose "Monthly" to export cash payments.'); return date.value; }
+    async function exportCash(dealerId) {
+      var mo = month(), r = await P.api('GET', '/api/admin/cash-payouts?month=' + mo + '&dealer=' + encodeURIComponent(dealerId));
+      if (!r.ok) throw new Error(r.data.error || 'Could not load the payments.');
+      await P.loadScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js');
+      await P.loadScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js');
+      var rows = r.data.rows || [], total = rows.reduce(function (s, x) { return s + x.amount_inr; }, 0);
+      var who = dealerId === 'ALL' ? 'All dealers' : (rows[0] ? rows[0].name + ' (' + rows[0].dealer_id + ')' : dealerId);
+      var doc = new window.jspdf.jsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4' });
+      var L = function (s) { return String(s == null ? '' : s).replace(/[^\x20-\x7E\u00A0-\u00FF]/g, '?'); };
+      doc.setFontSize(15); doc.text(L('Loyalty Cash Payments - ' + mo + ' - ' + who), 40, 40);
+      doc.setFontSize(9); doc.setTextColor(100); doc.text('Generated ' + new Date().toLocaleString('en-IN') + ' (amounts in Rs.)', 40, 56); doc.setTextColor(0);
+      doc.autoTable({ startY: 70, head: [['Cash prizes paid', 'Total amount (Rs.)']], body: [[rows.length, total.toLocaleString('en-IN')]], headStyles: { fillColor: [0, 153, 153] }, styles: { fontSize: 10 }, margin: { left: 40, right: 40 }, tableWidth: 300 });
+      var y = doc.lastAutoTable.finalY + 16;
+      if (dealerId === 'ALL') {
+        var per = {}; rows.forEach(function (x) { var k = x.dealer_id; per[k] = per[k] || { name: x.name, shop: x.shop_name, n: 0, inr: 0 }; per[k].n++; per[k].inr += x.amount_inr; });
+        var body = Object.keys(per).map(function (k) { return [k, L(per[k].name), L(per[k].shop), per[k].n, per[k].inr.toLocaleString('en-IN')]; });
+        doc.autoTable({ startY: y, head: [['Dealer ID', 'Name', 'Shop', 'Prizes', 'Amount (Rs.)']], body: body, headStyles: { fillColor: [0, 153, 153] }, styles: { fontSize: 9 }, margin: { left: 40, right: 40 } });
+        y = doc.lastAutoTable.finalY + 16;
+      }
+      doc.autoTable({ startY: y, head: [['Date', 'Dealer ID', 'Dealer', 'Shop', 'Phone', 'Product', 'Batch', 'Code ends', 'Amount (Rs.)']],
+        body: rows.map(function (x) { return [new Date(x.redeemed_at).toLocaleString('en-IN'), x.dealer_id, L(x.name), L(x.shop_name), L(x.phone), L(x.product), L(x.batch), x.code_hint, x.amount_inr.toLocaleString('en-IN')]; }),
+        headStyles: { fillColor: [0, 153, 153] }, styles: { fontSize: 8 }, margin: { left: 40, right: 40 } });
+      var pages = doc.getNumberOfPages(); for (var i = 1; i <= pages; i++) { doc.setPage(i); doc.setFontSize(8); doc.text('ConFixed Buildochem - page ' + i + ' of ' + pages, 40, doc.internal.pageSize.getHeight() - 20); }
+      doc.save('cash-payments-' + mo + '-' + (dealerId === 'ALL' ? 'all-dealers' : dealerId) + '.pdf');
+      P.say('PDF ready: ' + rows.length + ' payment(s).', true);
+    }
+    dlyB.onclick = async function () { try { if (!dealer.value || dealer.value === 'all') return P.say('Choose one dealer in the Dealer box first.', false); await exportCash(dealer.value); } catch (e) { P.say(e.message, false); } };
+    allB.onclick = async function () { try { await exportCash('ALL'); } catch (e) { P.say(e.message, false); } };
+    cb.appendChild(cnote); cb.appendChild(dlyB); cb.appendChild(allB); v.appendChild(cb);
     period.onchange = setDate; setDate();
     P.api('GET', '/api/admin/dealers?status=all').then(function (r) { (r.data.dealers || []).forEach(function (d) { var o = el('option', '', d.name + ' \u2013 ' + d.shop_name + ' (' + d.dealer_id + ')'); o.value = d.dealer_id; dealer.appendChild(o); }); });
 
