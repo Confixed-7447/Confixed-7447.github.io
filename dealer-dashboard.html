@@ -134,13 +134,13 @@ video{width:100%;max-height:300px;background:#000;border-radius:8px;display:none
     var pscan = el('button', '', 'Scan prize code with camera'); pscan.style.marginLeft = '.4rem'; b4.appendChild(pscan);
     var pvideo = el('video'); pvideo.setAttribute('playsinline', ''); pvideo.muted = true; b4.appendChild(pvideo);
     var pStream = null;
-    function stopPrizeCam() { if (pStream) { pStream.getTracks().forEach(function (x) { x.stop(); }); pStream = null; } pvideo.style.display = 'none'; pscan.textContent = 'Scan prize code with camera'; }
+    function stopPrizeCam() { window.__camOn = false; if (pStream) { pStream.getTracks().forEach(function (x) { x.stop(); }); pStream = null; } pvideo.style.display = 'none'; pscan.textContent = 'Scan prize code with camera'; }
     pscan.onclick = async function () {
       if (pStream) return stopPrizeCam();
       if (!('BarcodeDetector' in window) || !navigator.mediaDevices) { note('prizeNote', 'Camera scanning is not supported in this browser. Type the code instead.', false); return; }
       try {
         pStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
-        pvideo.srcObject = pStream; pvideo.style.display = 'block'; await pvideo.play(); pscan.textContent = 'Stop camera';
+        window.__camOn = true; pvideo.srcObject = pStream; pvideo.style.display = 'block'; await pvideo.play(); pscan.textContent = 'Stop camera';
         var fm = await BarcodeDetector.getSupportedFormats(), want = ['qr_code', 'code_128'].filter(function (x) { return fm.indexOf(x) >= 0; });
         var det = new BarcodeDetector({ formats: want.length ? want : undefined });
         (async function loop() {
@@ -159,23 +159,7 @@ video{width:100%;max-height:300px;background:#000;border-radius:8px;display:none
     b4.appendChild(el('p', '', '')); b4.lastChild.innerHTML = '<b>Cash prizes paid through you:</b> ' + inr(S.cashPaid ? S.cashPaid.inr : 0) + ' (' + fmt(S.cashPaid ? S.cashPaid.count : 0) + ')';
     c.appendChild(b4);
 
-    // 5. record a scratch payout (manual)
-    var b5 = el('div', 'box'); b5.appendChild(el('h2', '', 'Record a scratch cash payout'));
-    b5.appendChild(el('p', 'hint', 'Use this when a payout was made without scanning the prize code.'));
-    var mName = el('input'); mName.placeholder = 'Contractor / applicator name';
-    var mPhone = el('input'); mPhone.placeholder = 'Phone (optional)'; mPhone.type = 'tel';
-    var mAmt = el('input'); mAmt.placeholder = 'Amount paid (\u20B9)'; mAmt.type = 'number'; mAmt.min = 10; mAmt.max = 50000;
-    var mProd = el('input'); mProd.placeholder = 'Product / coupon (optional)';
-    var mRef = el('input'); mRef.placeholder = 'Reference or note (optional)';
-    [mName, mPhone, mAmt, mProd, mRef].forEach(function (x) { b5.appendChild(x); });
-    var mBtn = el('button', '', 'Record payout'); b5.appendChild(mBtn);
-    b5.appendChild(el('div', 'note', '')); b5.lastChild.id = 'mpNote';
-    var mList = el('div'); mList.id = 'mpList'; (S.manualPayouts || []).forEach(function (x) {
-      mList.appendChild(el('div', 'row', null)); var rr = mList.lastChild;
-      rr.appendChild(el('span', '', new Date(x.created_at).toLocaleDateString('en-IN') + ' \u00B7 ' + x.contractor_name + (x.product ? ' \u00B7 ' + x.product : '')));
-      rr.appendChild(el('span', 'pos', inr(x.amount_inr)));
-    });
-    b5.appendChild(mList); c.appendChild(b5);
+
 
     // 6. recent activity
     var b6 = el('div', 'box'); b6.appendChild(el('h2', '', 'Recent points activity'));
@@ -216,12 +200,12 @@ video{width:100%;max-height:300px;background:#000;border-radius:8px;display:none
     var session = { count: 0, pts: 0 }, seen = {}, reader = null, stream = null;
     function updateBalance() { var big2 = document.querySelector('.big'); if (big2) big2.firstChild.textContent = fmt(S.balance); }
     function normalize(raw) { var m = String(raw || '').toUpperCase().match(/[A-Z0-9]{4}-?[A-Z0-9]{4}-?[A-Z0-9]{4}/); if (m) return m[0]; try { var c = new URL(raw).searchParams.get('c'); if (c) return c; } catch (e) {} return String(raw).replace(/\s+/g, ''); }
-    function stopScan() { reader = null; if (stream) { stream.getTracks().forEach(function (t) { t.stop(); }); stream = null; } video.style.display = 'none'; stopBtn.style.display = 'none'; startBtn.textContent = 'Start scanning'; startBtn.disabled = false; }
+    function stopScan() { window.__camOn = false; reader = null; if (stream) { stream.getTracks().forEach(function (t) { t.stop(); }); stream = null; } video.style.display = 'none'; stopBtn.style.display = 'none'; startBtn.textContent = 'Start scanning'; startBtn.disabled = false; }
     startBtn.onclick = async function () {
       if (!('BarcodeDetector' in window) || !navigator.mediaDevices) { note('scanNote', 'Camera scanning is not supported in this browser. Type the code below.', false); return; }
       try {
         stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
-        video.srcObject = stream; video.style.display = 'block'; await video.play();
+        window.__camOn = true; video.srcObject = stream; video.style.display = 'block'; await video.play();
         var fm = await BarcodeDetector.getSupportedFormats(), want = ['qr_code', 'code_128'].filter(function (x) { return fm.indexOf(x) >= 0; });
         var det = new BarcodeDetector({ formats: want.length ? want : undefined });
         reader = det; stopBtn.style.display = 'inline-block'; startBtn.textContent = 'Scanning\u2026'; startBtn.disabled = true;
@@ -264,15 +248,6 @@ video{width:100%;max-height:300px;background:#000;border-radius:8px;display:none
       pok.disabled = false;
     };
 
-    mBtn.onclick = async function () {
-      mBtn.disabled = true;
-      try {
-        var r = await api('POST', '/api/rewards/payouts', { contractorName: mName.value, phone: mPhone.value, amountInr: Number(mAmt.value), product: mProd.value, note: mRef.value });
-        if (r.status === 201) { note('mpNote', 'Recorded ' + inr(r.data.amountInr) + ' paid to ' + r.data.contractorName + '.', true); await reload(); }
-        else note('mpNote', (r.data && r.data.error) || 'Could not record the payout.', false);
-      } catch (e) { note('mpNote', 'Network error. Please try again.', false); }
-      mBtn.disabled = false;
-    };
   }
 
   async function reload() {
@@ -289,6 +264,17 @@ video{width:100%;max-height:300px;background:#000;border-radius:8px;display:none
   var pendingCode = null;
   try { var qc = new URLSearchParams(location.search).get('c'); if (qc) { pendingCode = qc; history.replaceState(null, '', location.pathname); } } catch (e) {}
 
+  // live sync: every 30 seconds, refresh balance and gifts unless the camera or a form is in use
+  var lastKey = '';
+  setInterval(async function () {
+    if (window.__camOn || document.hidden) return;
+    try {
+      var r = await api('GET', '/api/rewards/summary'); if (!r.ok) return;
+      var key = r.data.balance + '|' + r.data.lifetime + '|' + (r.data.history || []).length + '|' + (r.data.manualPayouts || []).length;
+      if (key !== lastKey && lastKey !== '') { S = r.data; render(); }
+      lastKey = key;
+    } catch (e) {}
+  }, 30000);
   reload().then(function () {
     if (pendingCode && S) {
       var btn = document.querySelector('#scanList') ? null : null;
