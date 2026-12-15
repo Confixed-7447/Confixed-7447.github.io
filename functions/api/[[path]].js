@@ -469,6 +469,15 @@ async function ensureRewards(env) {
   }
   const cHave = (await env.DB.prepare('PRAGMA table_info(coupons)').all()).results.map((r) => r.name);
   if (!cHave.includes('prize_inr')) await env.DB.prepare('ALTER TABLE coupons ADD COLUMN prize_inr INTEGER NOT NULL DEFAULT 0').run(); // legacy, no longer used
+  // one-time migration (bill adjustments removed): revert them to Pending and cancel the receipts that created them
+  const mig = await env.DB.prepare("SELECT v FROM app_meta WHERE k = 'no_bill_v1'").first();
+  if (!mig) {
+    await env.DB.batch([
+      env.DB.prepare("UPDATE settlements SET status = 'cancelled' WHERE method = 'bill_adjustment' AND status = 'active'"),
+      env.DB.prepare("UPDATE prizes SET settlement = 'pending', settled_at = NULL, settle_note = NULL, settlement_id = NULL WHERE settlement = 'bill' OR settlement_id IN (SELECT id FROM settlements WHERE method = 'bill_adjustment')"),
+      env.DB.prepare("INSERT OR REPLACE INTO app_meta (k, v) VALUES ('no_bill_v1', '1')"),
+    ]);
+  }
   const pCols = (await env.DB.prepare('PRAGMA table_info(prizes)').all()).results.map((r) => r.name);
   if (!pCols.includes('settlement')) await env.DB.prepare("ALTER TABLE prizes ADD COLUMN settlement TEXT NOT NULL DEFAULT 'pending'").run();
   if (!pCols.includes('settled_at')) await env.DB.prepare('ALTER TABLE prizes ADD COLUMN settled_at INTEGER').run();
@@ -868,7 +877,7 @@ async function adminReceiptCreate({ request, env }) {
   if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
   const b = (await readJson(request)) || {};
   const dealerId = clean(b.dealerId, 20).toUpperCase(), method = b.method, note = clean(b.note, 200);
-  if (!['bill_adjustment', 'paid_to_dealer'].includes(method)) return json({ error: 'Choose how this will be settled.' }, 400);
+  if (method !== 'paid_to_dealer') return json({ error: 'Payouts are settled only as cash (paid to the dealer).' }, 400);
   if (!(await env.DB.prepare('SELECT 1 AS x FROM dealers WHERE dealer_id = ?').bind(dealerId).first())) return json({ error: 'Dealer not found.' }, 404);
   const now = Date.now(), year = new Date(now + 330 * 60000).getUTCFullYear();
   const n0 = (await env.DB.prepare('SELECT COUNT(*) AS n FROM settlements WHERE id LIKE ?').bind(`RC-${year}-%`).first()).n;
@@ -876,7 +885,7 @@ async function adminReceiptCreate({ request, env }) {
     const id = `RC-${year}-${String(n0 + k).padStart(4, '0')}`;
     try {
       const r = await env.DB.batch([
-        env.DB.prepare("UPDATE prizes SET settlement_id = ?1, settlement = ?4, settled_at = ?5 WHERE redeemed_by = ?2 AND status = 'redeemed' AND settlement = 'pending' AND settlement = 'pending' AND redeemed_at <= ?3").bind(id, dealerId, now, method === 'bill_adjustment' ? 'bill' : 'cash', now),
+        env.DB.prepare("UPDATE prizes SET settlement_id = ?1, settlement = ?4, settled_at = ?5 WHERE redeemed_by = ?2 AND status = 'redeemed' AND settlement = 'pending' AND settlement = 'pending' AND redeemed_at <= ?3").bind(id, dealerId, now, 'cash', now),
         env.DB.prepare("INSERT INTO settlements (id, dealer_id, total_inr, prize_count, method, note, status, created_at) SELECT ?1, ?2, SUM(amount_inr), COUNT(*), ?3, ?4, 'active', ?5 FROM prizes WHERE settlement_id = ?1 HAVING COUNT(*) > 0").bind(id, dealerId, method, note, now),
       ]);
       if (!r[0].meta.changes) return json({ error: 'This dealer has no unsettled cash prizes.' }, 409);
@@ -942,8 +951,8 @@ async function adminPrizeSettle({ request, env }) {
   if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
   const b = (await readJson(request)) || {};
   const id = Number(b.id);
-  const settlement = b.action === 'cash' ? 'cash' : b.action === 'bill' ? 'bill' : null;
-  if (!Number.isInteger(id) || !settlement) return json({ error: 'Choose "cash" or "bill".' }, 400);
+  const settlement = b.action === 'cash' ? 'cash' : null;
+  if (!Number.isInteger(id) || !settlement) return json({ error: 'Only "cash" settlement is allowed.' }, 400);
   const r = await env.DB.prepare("UPDATE prizes SET settlement = ?, settled_at = ?, settle_note = ? WHERE id = ? AND status = 'redeemed' AND settlement = 'pending'")
     .bind(settlement, Date.now(), clean(b.note, 120) || null, id).run();
   if (!r.meta.changes) return json({ error: 'Not found, not paid yet, or already settled.' }, 409);
@@ -1083,7 +1092,7 @@ async function adminCashPayouts({ request, env }) {
   const dealer = dl && dl !== 'ALL' ? dl : null;
   // basis=settled: count a payout in the month it was marked (Paid in cash / Adjusted in bill). default: month of payment.
   const dateCol = sp.get('basis') === 'settled' ? 'z.settled_at' : 'z.redeemed_at';
-  const settle = ['cash', 'bill'].includes(sp.get('settlement')) ? sp.get('settlement') : null;
+  const settle = sp.get('settlement') === 'cash' ? 'cash' : null;
   const { results } = await env.DB.prepare(
     `SELECT z.redeemed_at, z.amount_inr, z.code_hint, z.redeemed_by AS dealer_id, d.name, d.shop_name, d.phone,
             p.name AS product, c.batch, z.settlement, z.contractor_ref
@@ -1565,6 +1574,7 @@ async function handlePing({ env }) {
     receipts: true, bulkPrizes: true,
     manualPayouts: true,
     cashPayoutExport: true,
+    cashOnlySettlement: true,
     dealerPayoutSettlement: true,
     expenseReport: true,
     noPointRedemption: true, // points can no longer be cashed out; milestone gifts remain
