@@ -454,6 +454,8 @@ async function ensureRewards(env) {
     `CREATE TABLE IF NOT EXISTS app_meta (k TEXT PRIMARY KEY, v TEXT)`,
     `CREATE TABLE IF NOT EXISTS email_log (id INTEGER PRIMARY KEY AUTOINCREMENT, recipients TEXT NOT NULL, subject TEXT NOT NULL, status TEXT NOT NULL, detail TEXT, created_at INTEGER NOT NULL)`,
     `CREATE TABLE IF NOT EXISTS site_content (k TEXT PRIMARY KEY, v TEXT NOT NULL, updated_at INTEGER NOT NULL)`,
+    `CREATE TABLE IF NOT EXISTS cash_claims (id INTEGER PRIMARY KEY AUTOINCREMENT, dealer_id TEXT NOT NULL, amount_inr INTEGER NOT NULL CHECK (amount_inr > 0), status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','rejected')), note TEXT, created_at INTEGER NOT NULL, decided_at INTEGER)`,
+    `CREATE INDEX IF NOT EXISTS idx_cash_claims_dealer ON cash_claims(dealer_id, status)`,
     `CREATE TABLE IF NOT EXISTS payout_claims (id INTEGER PRIMARY KEY AUTOINCREMENT, payout_id INTEGER NOT NULL UNIQUE, dealer_id TEXT NOT NULL, amount_inr INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','rejected')), note TEXT, created_at INTEGER NOT NULL, decided_at INTEGER)`,
     `CREATE TABLE IF NOT EXISTS manual_payouts (id INTEGER PRIMARY KEY AUTOINCREMENT, dealer_id TEXT NOT NULL, contractor_name TEXT NOT NULL, phone TEXT, product TEXT, amount_inr INTEGER NOT NULL CHECK (amount_inr BETWEEN 10 AND 50000), note TEXT, created_at INTEGER NOT NULL)`,
     `CREATE INDEX IF NOT EXISTS idx_manual_dealer ON manual_payouts(dealer_id, created_at)`,
@@ -785,7 +787,7 @@ async function adminOverview({ request, env }) {
     one(`SELECT COUNT(*) AS total, COALESCE(SUM(status='used'),0) AS used FROM coupons`),
     one(`SELECT COUNT(*) AS scans, COALESCE(SUM(points),0) AS pts FROM points_ledger WHERE type = 'scan' AND created_at >= ?`, today),
   ]);
-  const pc = await env.DB.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(amount_inr),0) AS inr FROM payout_claims WHERE status = 'pending'").first();
+  const pc = await env.DB.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(amount_inr),0) AS inr FROM cash_claims WHERE status = 'pending'").first();
   return json({ dealers: d, pendingRedemptions: r, pendingClaims: c.n, payoutClaims: pc, coupons: cp, today: t });
 }
 async function adminBatches({ request, env }) {
@@ -925,8 +927,75 @@ async function cashTotals(env, id) {
   const r = await env.DB.prepare("SELECT COUNT(*) AS count, COALESCE(SUM(amount_inr), 0) AS inr, COALESCE(SUM(CASE WHEN settlement <> 'pending' THEN amount_inr END), 0) AS settledInr FROM prizes WHERE redeemed_by = ? AND status = 'redeemed'").bind(id).first();
   return { count: r.count, inr: r.inr, settledInr: r.settledInr, pendingInr: r.inr - r.settledInr };
 }
+// ---------- Cash claims: claim money from the scanned cash total ----------
+async function cashClaimTotals(env, id) {
+  return env.DB.prepare(
+    `SELECT COALESCE((SELECT SUM(amount_inr) FROM prizes WHERE redeemed_by = ?1 AND status = 'redeemed'), 0) AS accumulated,
+            COALESCE((SELECT SUM(amount_inr) FROM cash_claims WHERE dealer_id = ?1 AND status = 'pending'), 0) AS pending,
+            COALESCE((SELECT SUM(amount_inr) FROM cash_claims WHERE dealer_id = ?1 AND status = 'approved'), 0) AS approved`).bind(id).first();
+}
+// GET /api/rewards/cash-claims
+async function handleCashClaims({ request, env }) {
+  const dealer = await authDealer(request, env);
+  if (!dealer) return json({ error: 'Please log in.' }, 401);
+  const t = await cashClaimTotals(env, dealer.dealer_id);
+  const { results } = await env.DB.prepare('SELECT id, amount_inr, status, note, created_at, decided_at FROM cash_claims WHERE dealer_id = ? ORDER BY id DESC LIMIT 100').bind(dealer.dealer_id).all();
+  const claimed = t.pending + t.approved;
+  return json({ accumulated: t.accumulated, pending: t.pending, approved: t.approved, claimed, available: Math.max(0, t.accumulated - claimed), minClaim: claimMinInr(env), claims: results });
+}
+// POST /api/rewards/cash-claims { amount }  -> "Claim the money"
+async function handleCashClaimCreate({ request, env }) {
+  const dealer = await authDealer(request, env);
+  if (!dealer) return json({ error: 'Please log in.' }, 401);
+  const b = (await readJson(request)) || {}, amount = Number(b.amount);
+  const min = claimMinInr(env);
+  if (!Number.isInteger(amount) || amount <= 0) return json({ error: 'Enter the amount to claim (whole rupees).' }, 400);
+  if (amount < min) return json({ error: `The minimum claim is ₹${min}.` }, 400);
+  const t = await cashClaimTotals(env, dealer.dealer_id);
+  const available = t.accumulated - t.pending - t.approved;
+  if (amount > available) return json({ error: `You can claim up to ₹${available}.` }, 400);
+  await env.DB.prepare("INSERT INTO cash_claims (dealer_id, amount_inr, status, created_at) VALUES (?, ?, 'pending', ?)").bind(dealer.dealer_id, amount, Date.now()).run();
+  await notifyAdminCash(env, dealer, amount).catch(() => {});
+  return json({ success: true, amount }, 201);
+}
+async function notifyAdminCash(env, dealer, amount) {
+  if (!env.EMAIL_API_KEY || !env.EMAIL_FROM || !env.ADMIN_NOTIFY_EMAIL) return;
+  await fetch('https://api.resend.com/emails', { method: 'POST', headers: { Authorization: `Bearer ${env.EMAIL_API_KEY}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ from: env.EMAIL_FROM, to: [env.ADMIN_NOTIFY_EMAIL], subject: `New cash claim: ₹${amount} (${dealer.dealer_id})`,
+      text: `${dealer.shop_name || dealer.name} (${dealer.dealer_id}) claimed ₹${amount}. Review it in Loyalty > Financial Management > Dealer claims.` }) });
+}
+// GET /api/admin/cash-claims?status=pending|approved|rejected|all
+async function adminCashClaimList({ request, env }) {
+  if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
+  const st = new URL(request.url).searchParams.get('status') || 'pending';
+  const { results } = await env.DB.prepare(
+    `SELECT c.id, c.amount_inr, c.status, c.note, c.created_at, c.decided_at, d.dealer_id, d.name, d.shop_name, d.phone
+     FROM cash_claims c JOIN dealers d ON d.dealer_id = c.dealer_id WHERE (?1 = 'all' OR c.status = ?1) ORDER BY c.id DESC LIMIT 300`).bind(st).all();
+  return json({ claims: results });
+}
+// POST /api/admin/cash-claims { id, action: approve | wait | dismiss, note }
+async function adminCashClaimAct({ request, env }) {
+  if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
+  const b = (await readJson(request)) || {}, id = Number(b.id), note = clean(b.note, 200);
+  if (!Number.isInteger(id)) return json({ error: 'Invalid claim.' }, 400);
+  if (b.action === 'wait') {
+    const r = await env.DB.prepare("UPDATE cash_claims SET note = ? WHERE id = ? AND status = 'pending'").bind(note || null, id).run();
+    return r.meta.changes ? json({ success: true, status: 'pending' }) : json({ error: 'Not found or already decided.' }, 409);
+  }
+  if (b.action === 'approve') {
+    const r = await env.DB.prepare("UPDATE cash_claims SET status = 'approved', note = ?, decided_at = ? WHERE id = ? AND status = 'pending'").bind(note || null, Date.now(), id).run();
+    return r.meta.changes ? json({ success: true, status: 'approved' }) : json({ error: 'Not found or already decided.' }, 409);
+  }
+  if (b.action === 'dismiss') {
+    if (note.length < 3) return json({ error: 'Enter a reason for dismissing this claim.' }, 400);
+    const r = await env.DB.prepare("UPDATE cash_claims SET status = 'rejected', note = ?, decided_at = ? WHERE id = ? AND status = 'pending'").bind(note, Date.now(), id).run();
+    return r.meta.changes ? json({ success: true, status: 'rejected' }) : json({ error: 'Not found or already decided.' }, 409);
+  }
+  return json({ error: 'action must be approve, wait or dismiss.' }, 400);
+}
+
 // ---------- Contractor payouts & claims ----------
-const claimMinInr = (env) => (Number(env.CLAIM_MIN_INR) > 0 ? Math.round(Number(env.CLAIM_MIN_INR)) : 500);
+const claimMinInr = (env) => (Number(env.CLAIM_MIN_INR) > 0 ? Math.round(Number(env.CLAIM_MIN_INR)) : 100);
 async function notifyAdminClaim(env, dealer, p) {
   if (!env.EMAIL_API_KEY || !env.EMAIL_FROM || !env.ADMIN_NOTIFY_EMAIL) return;
   const msg = `${dealer.shop_name || dealer.name} (${dealer.dealer_id}) submitted a claim for Rs. ${p.amount_inr} paid to ${p.contractor_name}. Review it in Loyalty > Financial Management > Dealer claims.`;
@@ -1402,7 +1471,7 @@ async function adminClaimAct({ request, env }) {
   return json({ error: 'action must be fulfil or reject.' }, 400);
 }
 
-const REWARD_HANDLERS = new Set([handleClaimCreate, handleMyClaims, adminPayoutClaimList, adminPayoutClaimAct, handleMyPayouts, adminPrizePayouts, adminPrizeSettle, adminCashPayouts, handleManualPayout, adminPayouts, adminPayoutDealer, adminReceiptCreate, adminReceipts, adminReceipt, adminReceiptCancel, handlePrize, adminBatchAct, adminDealerProfile, adminSeoGet, adminSeoSave, adminSeoReset, handleSite, adminSiteGet, adminSiteSave, adminSiteReset, adminList, adminOverview, adminBatches, adminEmailSend, adminEmailLog, handleCatalog, handleImage, adminSeed, adminUploadImage, adminReport, handleClaim, adminClaimsList, adminClaimAct, handleScan, handleSummary, handleRedeem, adminProductsList, adminProductSave,
+const REWARD_HANDLERS = new Set([handleCashClaims, handleCashClaimCreate, adminCashClaimList, adminCashClaimAct, handleClaimCreate, handleMyClaims, adminPayoutClaimList, adminPayoutClaimAct, handleMyPayouts, adminPrizePayouts, adminPrizeSettle, adminCashPayouts, handleManualPayout, adminPayouts, adminPayoutDealer, adminReceiptCreate, adminReceipts, adminReceipt, adminReceiptCancel, handlePrize, adminBatchAct, adminDealerProfile, adminSeoGet, adminSeoSave, adminSeoReset, handleSite, adminSiteGet, adminSiteSave, adminSiteReset, adminList, adminOverview, adminBatches, adminEmailSend, adminEmailLog, handleCatalog, handleImage, adminSeed, adminUploadImage, adminReport, handleClaim, adminClaimsList, adminClaimAct, handleScan, handleSummary, handleRedeem, adminProductsList, adminProductSave,
   adminGenerate, adminRedemptionsList, adminRedemptionAct, adminMilestonesList, adminMilestoneSave]);
 
 // ---------- Landing page content (editable from the CMS module) ----------
@@ -1640,6 +1709,7 @@ async function handlePing({ env }) {
     cashPayoutExport: true,
     cashOnlySettlement: true,
     payoutClaims: true,
+    cashClaims: true,
     claimMinInr: claimMinInr(env),
     dealerPayoutSettlement: true,
     expenseReport: true,
@@ -1666,6 +1736,10 @@ const ROUTES = {
   'POST /api/rewards/prize': handlePrize,
   'POST /api/rewards/payouts': handleManualPayout,
   'POST /api/rewards/claims': handleClaimCreate,
+  'GET /api/rewards/cash-claims': handleCashClaims,
+  'POST /api/rewards/cash-claims': handleCashClaimCreate,
+  'GET /api/admin/cash-claims': adminCashClaimList,
+  'POST /api/admin/cash-claims': adminCashClaimAct,
   'GET /api/rewards/claims': handleMyClaims,
   'GET /api/admin/claim-payouts': adminPayoutClaimList,
   'POST /api/admin/claim-payouts': adminPayoutClaimAct,
