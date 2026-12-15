@@ -994,6 +994,30 @@ async function adminCashClaimAct({ request, env }) {
   return json({ error: 'action must be approve, wait or dismiss.' }, 400);
 }
 
+// GET /api/admin/payment-history?period=month|year&month=YYYY-MM|year=YYYY&dealer=ALL|CF-XXXXXX
+// Payments = cash claims that ConFixed approved (counted in the month/year they were approved). Indian time.
+async function adminPaymentHistory({ request, env }) {
+  if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
+  const IST = 330 * 60000, sp = new URL(request.url).searchParams;
+  const nowIst = new Date(Date.now() + IST);
+  let start, end, label;
+  if (sp.get('period') === 'year') {
+    let y = Number(sp.get('year')); if (!Number.isInteger(y) || y < 2024 || y > 2100) y = nowIst.getUTCFullYear();
+    start = Date.UTC(y, 0, 1) - IST; end = Date.UTC(y + 1, 0, 1) - IST; label = String(y);
+  } else {
+    let month = sp.get('month') || ''; if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) month = nowIst.toISOString().slice(0, 7);
+    const [y, m] = month.split('-').map(Number);
+    start = Date.UTC(y, m - 1, 1) - IST; end = Date.UTC(y, m, 1) - IST; label = month;
+  }
+  const dl = clean(sp.get('dealer') || '', 20).toUpperCase(), dealer = dl && dl !== 'ALL' ? dl : null;
+  const { results } = await env.DB.prepare(
+    `SELECT c.id, c.amount_inr, c.decided_at, c.note, d.dealer_id, d.name, d.shop_name, d.phone
+     FROM cash_claims c JOIN dealers d ON d.dealer_id = c.dealer_id
+     WHERE c.status = 'approved' AND c.decided_at >= ?1 AND c.decided_at < ?2 AND (?3 IS NULL OR c.dealer_id = ?3)
+     ORDER BY c.decided_at LIMIT 5000`).bind(start, end, dealer).all();
+  return json({ period: sp.get('period') === 'year' ? 'year' : 'month', label, dealer, rows: results });
+}
+
 // ---------- Contractor payouts & claims ----------
 const claimMinInr = (env) => (Number(env.CLAIM_MIN_INR) > 0 ? Math.round(Number(env.CLAIM_MIN_INR)) : 100);
 async function notifyAdminClaim(env, dealer, p) {
@@ -1471,7 +1495,7 @@ async function adminClaimAct({ request, env }) {
   return json({ error: 'action must be fulfil or reject.' }, 400);
 }
 
-const REWARD_HANDLERS = new Set([handleCashClaims, handleCashClaimCreate, adminCashClaimList, adminCashClaimAct, handleClaimCreate, handleMyClaims, adminPayoutClaimList, adminPayoutClaimAct, handleMyPayouts, adminPrizePayouts, adminPrizeSettle, adminCashPayouts, handleManualPayout, adminPayouts, adminPayoutDealer, adminReceiptCreate, adminReceipts, adminReceipt, adminReceiptCancel, handlePrize, adminBatchAct, adminDealerProfile, adminSeoGet, adminSeoSave, adminSeoReset, handleSite, adminSiteGet, adminSiteSave, adminSiteReset, adminList, adminOverview, adminBatches, adminEmailSend, adminEmailLog, handleCatalog, handleImage, adminSeed, adminUploadImage, adminReport, handleClaim, adminClaimsList, adminClaimAct, handleScan, handleSummary, handleRedeem, adminProductsList, adminProductSave,
+const REWARD_HANDLERS = new Set([adminPaymentHistory, handleCashClaims, handleCashClaimCreate, adminCashClaimList, adminCashClaimAct, handleClaimCreate, handleMyClaims, adminPayoutClaimList, adminPayoutClaimAct, handleMyPayouts, adminPrizePayouts, adminPrizeSettle, adminCashPayouts, handleManualPayout, adminPayouts, adminPayoutDealer, adminReceiptCreate, adminReceipts, adminReceipt, adminReceiptCancel, handlePrize, adminBatchAct, adminDealerProfile, adminSeoGet, adminSeoSave, adminSeoReset, handleSite, adminSiteGet, adminSiteSave, adminSiteReset, adminList, adminOverview, adminBatches, adminEmailSend, adminEmailLog, handleCatalog, handleImage, adminSeed, adminUploadImage, adminReport, handleClaim, adminClaimsList, adminClaimAct, handleScan, handleSummary, handleRedeem, adminProductsList, adminProductSave,
   adminGenerate, adminRedemptionsList, adminRedemptionAct, adminMilestonesList, adminMilestoneSave]);
 
 // ---------- Landing page content (editable from the CMS module) ----------
@@ -1710,6 +1734,7 @@ async function handlePing({ env }) {
     cashOnlySettlement: true,
     payoutClaims: true,
     cashClaims: true,
+    paymentHistory: true,
     claimMinInr: claimMinInr(env),
     dealerPayoutSettlement: true,
     expenseReport: true,
@@ -1739,6 +1764,7 @@ const ROUTES = {
   'GET /api/rewards/cash-claims': handleCashClaims,
   'POST /api/rewards/cash-claims': handleCashClaimCreate,
   'GET /api/admin/cash-claims': adminCashClaimList,
+  'GET /api/admin/payment-history': adminPaymentHistory,
   'POST /api/admin/cash-claims': adminCashClaimAct,
   'GET /api/rewards/claims': handleMyClaims,
   'GET /api/admin/claim-payouts': adminPayoutClaimList,
