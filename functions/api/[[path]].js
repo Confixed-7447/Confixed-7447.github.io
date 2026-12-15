@@ -618,7 +618,7 @@ async function handleSummary({ request, env }) {
     env.DB.prepare(`SELECT m.id, m.points, m.title, m.description, a.unlocked_at, c.status AS claim_status FROM milestones m
                     LEFT JOIN achievements a ON a.milestone_id = m.id AND a.dealer_id = ?1
                     LEFT JOIN milestone_claims c ON c.milestone_id = m.id AND c.dealer_id = ?1 ORDER BY m.points`).bind(id).all(),
-    env.DB.prepare('SELECT points, type, note, created_at FROM points_ledger WHERE dealer_id = ? ORDER BY id DESC LIMIT 15').bind(id).all(),
+    env.DB.prepare('SELECT points, type, note, created_at FROM points_ledger WHERE dealer_id = ? ORDER BY id DESC LIMIT 300').bind(id).all(),
     env.DB.prepare('SELECT id, type, points, amount_inr, status, admin_note, created_at FROM redemptions WHERE dealer_id = ? ORDER BY created_at DESC LIMIT 10').bind(id).all(),
     env.DB.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(amount_inr), 0) AS inr FROM prizes WHERE redeemed_by = ? AND status = 'redeemed'").bind(id).first(),
     env.DB.prepare("SELECT amount_inr, redeemed_at FROM prizes WHERE redeemed_by = ? AND status = 'redeemed' ORDER BY redeemed_at DESC LIMIT 8").bind(id).all(),
