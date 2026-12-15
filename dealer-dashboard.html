@@ -2,133 +2,283 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="robots" content="noindex, nofollow">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Dealer Dashboard | ConFixed - Build Stronger, Finish Better</title>
-<link rel="stylesheet" href="style.css">
+<meta name="robots" content="noindex, nofollow">
+<link rel="icon" type="image/png" href="/1796315458319.png">
+<title>Dealer Dashboard | ConFixed</title>
+<style>
+:root{--teal:#009999;--teal-d:#007777;--black:#111;--bg:#f4f8f8;--gray:#555;--red:#c0392b;--green:#25D366}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:'Segoe UI',Tahoma,Verdana,sans-serif;background:var(--bg);color:var(--black);line-height:1.5}
+header{background:#fff;padding:.6rem 1rem;display:flex;justify-content:space-between;align-items:center;border-bottom:4px solid var(--teal);position:sticky;top:0;z-index:5}
+header img{height:44px}header a{font-weight:700;color:var(--black);text-decoration:none;font-size:.9rem}
+.hero{background:linear-gradient(135deg,#111,#1c2828 60%,var(--teal-d));color:#fff;text-align:center;padding:1.6rem 1rem}
+.hero h1{font-size:1.5rem}.hero p{color:#dfe9e9;font-size:.95rem}
+.wrap{max-width:900px;margin:0 auto;padding:1rem}
+.box{background:#fff;border-radius:10px;padding:1.1rem;margin-bottom:1rem;box-shadow:0 2px 10px rgba(0,0,0,.06);border-top:4px solid var(--teal)}
+.box h2{font-size:1.1rem;margin-bottom:.6rem}
+.row{display:flex;justify-content:space-between;gap:.6rem;padding:.45rem 0;border-bottom:1px dashed #e3eaea;font-size:.92rem;flex-wrap:wrap}
+.pos{color:var(--teal-d);font-weight:700}.neg{color:var(--red);font-weight:700}
+.big{font-size:2.2rem;font-weight:800;color:var(--teal-d);line-height:1.1}.big small{font-size:.9rem;color:var(--gray);font-weight:600}
+.meter{position:relative;height:16px;background:#e3eaea;border-radius:10px;margin:2rem 14px 2.6rem}
+.fill{height:100%;background:linear-gradient(90deg,var(--teal),var(--green));border-radius:10px;width:0;transition:width .8s}
+.mark{position:absolute;top:-10px;transform:translateX(-50%);text-align:center;font-size:.72rem;font-weight:700}
+.mark i{display:block;width:30px;height:30px;line-height:26px;border-radius:50%;background:#fff;border:3px solid #b8c4c4;font-style:normal;margin:0 auto}
+.mark.on i{background:var(--teal);border-color:var(--teal);color:#fff}
+.ms{display:flex;gap:.6rem;align-items:center;padding:.55rem 0;border-bottom:1px dashed #e3eaea;flex-wrap:wrap}.ms div{flex:1;min-width:150px}.ms small{color:var(--gray);display:block}
+button,.btn{font:inherit;font-weight:700;border:0;border-radius:8px;padding:.6rem 1rem;cursor:pointer;background:var(--teal);color:#fff;text-decoration:none;display:inline-block}
+button.dark{background:var(--black)}button.bad{background:var(--red)}button.wa{background:var(--green)}button:disabled{opacity:.5}
+button.sm{padding:.35rem .7rem;font-size:.85rem}
+input{width:100%;padding:.6rem;border:1px solid #ccd6d6;border-radius:8px;font:inherit;margin:.25rem 0 .6rem}
+label{display:block;font-weight:700;font-size:.88rem;margin-top:.4rem}
+.note{padding:.6rem .8rem;border-radius:8px;font-size:.9rem;margin:.5rem 0;display:none}
+.note.ok{display:block;background:#e6f7f7;border-left:4px solid var(--teal)}.note.err{display:block;background:#fdecea;border-left:4px solid var(--red)}
+.hint{color:var(--gray);font-size:.9rem;margin-bottom:.5rem}
+video{width:100%;max-height:300px;background:#000;border-radius:8px;display:none;margin:.6rem 0}
+.bulk{max-height:260px;overflow:auto;margin-top:.5rem}
+.toast{position:fixed;left:50%;bottom:1.2rem;transform:translateX(-50%);background:var(--black);color:#fff;padding:.7rem 1.2rem;border-radius:30px;font-weight:700;display:none;z-index:9}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:1rem}@media(max-width:700px){.grid2{grid-template-columns:1fr}}
+.loading{text-align:center;color:var(--gray);padding:2rem}
+</style>
 </head>
 <body>
 <header>
-  <a href="index.html" class="logo">
-    <img src="file_000000000f1882128d5e4441aa72ca8b.png" alt="ConFixed" onerror="this.parentNode.classList.add('noimg')">
-    <span class="logo-text"><b>CON</b>Fixed</span>
-    <sup class="tm">TM</sup>
-  </a>
-  <button class="menu-btn" id="menuBtn" aria-label="Menu">⋮</button>
-  <nav id="nav">
-    <a href="index.html">Home</a>
-    <a href="products.html">Products</a>
-    <a href="about.html">About Us</a>
-    <a href="careers.html">Careers</a>
-    <a href="contact.html">Contact</a>
-    <a href="employee-login.html" class="emp">Employee Login</a>
-    <a href="dealer-login.html" class="dealer active">Dealer Login</a>
-  </nav>
+  <img src="file_000000000f1882128d5e4441aa72ca8b.png" alt="ConFixed" onerror="this.style.display='none'">
+  <a href="#" id="logout">Logout</a>
 </header>
-<div class="hero page-hero"><h1>Dealer Dashboard</h1><p>Welcome to the ConFixed dealer area.</p></div>
-<div class="wrap login-wrap">
-  <p id="checking" style="text-align:center">Checking your login...</p>
-  <div id="dash" class="dash" style="display:none">
-    <div class="two">
-      <div class="box">
-        <h3>Your Account</h3>
-        <p><strong>Name:</strong> <span id="dName"></span></p>
-        <p><strong>Shop:</strong> <span id="dShop"></span></p>
-        <p><strong>Dealer ID:</strong> <span id="dId"></span></p>
-        <button class="btn dark" id="dLogout" type="button">Logout</button>
-      </div>
-      <div class="box">
-        <h3>Quick Actions</h3>
-        <a class="btn" href="products.html">View Products</a>
-        <a class="btn wa" id="dOrder" target="_blank" rel="noopener" href="#">Place an Order on WhatsApp</a>
-        <a class="btn dark" href="contact.html">Contact Support</a>
-      </div>
-    </div>
-  </div>
+<div class="hero"><h1>Dealer Dashboard</h1><p id="welcome">Loading your account&hellip;</p></div>
+<div class="wrap">
+  <div class="note err" id="pageErr"></div>
+  <div id="content" class="loading">Loading&hellip;</div>
 </div>
-<div class="wrap login-wrap" id="rewards" style="display:none;padding-top:0">
-  <div class="box" style="margin-bottom:1.5rem">
-    <h3>Reward Points</h3>
-    <div class="pts"><span id="rwBal">0</span> <small>points available</small></div>
-    <p style="color:#555">Total earned: <b id="rwLife">0</b> points</p>
-    <div class="meter"><div class="meter-fill" id="meterFill"></div><div id="meterMarks"></div></div>
-    <p id="nextTxt" style="font-weight:700;color:#007777"></p>
-    <div id="msList"></div>
-    <div class="note" id="msNote"></div>
-  </div>
-
-  <div class="box" style="margin-bottom:1.5rem">
-    <h3>1. Scan coupons &middot; পয়েন্ট যোগ করুন</h3>
-    <p class="hint">Point the camera at the <b>QR code</b> on the right side of the coupon.</p>
-    <p class="hint bn">কুপনের ডান দিকের QR কোডে ক্যামেরা ধরুন।</p>
-    <div class="btnrow">
-      <button class="btn" id="scanBtn" type="button">Scan one coupon<small>একটা কুপন</small></button>
-      <button class="btn dark" id="bulkBtn" type="button">Scan many coupons<small>অনেক কুপন একসাথে</small></button>
-    </div>
-    <video class="scan" id="scanVideo" playsinline muted></video>
-    <div id="bulkBox" style="display:none">
-      <div class="sumbar" id="bulkSum">Ready&hellip;</div>
-      <div class="scanlist" id="bulkList"></div>
-      <button class="btn" id="bulkStop" type="button" style="width:100%">Done</button>
-    </div>
-    <div class="note" id="scanNote"></div>
-    <details class="alt"><summary>Camera not working? Type the coupon code</summary>
-      <form id="codeForm"><input id="codeIn" placeholder="XXXX-XXXX-XXXX" autocapitalize="characters" autocomplete="off"><button class="btn dark" id="codeBtn" type="submit">Add points</button></form>
-    </details>
-  </div>
-
-  <div class="box" style="margin-bottom:1.5rem">
-    <h3>2. Pay cash prize &middot; ঠিকাদারকে নগদ দিন</h3>
-    <p class="hint">Ask the contractor to scratch the silver label, then scan the <b>barcode</b> under it. Check the amount, pay the cash, then press <b>Confirm</b>.</p>
-    <p class="hint bn">ঠিকাদারকে রুপালি লেবেল ঘষতে বলুন, তারপর নিচের বারকোড স্ক্যান করুন। টাকার অঙ্ক দেখে নগদ দিন, তারপর Confirm চাপুন।</p>
-    <div class="btnrow">
-      <button class="btn" id="pzScan" type="button">Scan one prize<small>একটা প্রাইজ</small></button>
-      <button class="btn dark" id="pzBulk" type="button">Scan many prizes<small>অনেক প্রাইজ একসাথে</small></button>
-    </div>
-    <video class="scan" id="pzVideo" playsinline muted></video>
-    <button class="btn" id="pzStop" type="button" style="display:none;width:100%">Stop camera</button>
-    <div id="pzList" class="scanlist"></div>
-    <div id="pzTotalBox" style="display:none;margin-top:.8rem;padding:1rem;border:2px solid #009999;border-radius:8px;text-align:center">
-      <div style="font-size:2.2rem;font-weight:800" id="pzTotal">&#8377;0</div><div class="hint" id="pzCount"></div>
-      <button class="btn" id="pzOk" type="button" style="width:100%;margin-top:.5rem">Confirm</button>
-      <button class="btn dark" id="pzClear" type="button" style="width:100%">Clear list</button>
-    </div>
-    <div class="note" id="pzNote"></div>
-    <details class="alt"><summary>Using a barcode scanner device?</summary>
-      <form id="pzForm"><input id="pzCode" placeholder="Scan here" autocapitalize="characters" autocomplete="off"><button class="btn dark" type="submit">Add</button></form>
-    </details>
-    <form class="box" id="mpForm" style="margin:1rem 0;box-shadow:none;border:1px solid #d7e4e4">
-      <h3>Record a scratch cash payout</h3>
-      <p class="hint">For a payout made without scanning the prize: enter the contractor&rsquo;s details and the amount you paid.</p>
-      <label for="mpName">Contractor / applicator name</label><input id="mpName" required>
-      <label for="mpPhone">Phone (optional)</label><input id="mpPhone" type="tel">
-      <label for="mpAmt">Amount paid (&#8377;, 10 to 500 per prize)</label><input id="mpAmt" type="number" min="10" max="50000" step="1" required>
-      <label for="mpProd">Product / coupon (optional)</label><input id="mpProd">
-      <label for="mpRef">Reference or note (optional)</label><input id="mpRef">
-      <button class="btn" id="mpBtn" type="submit">Record payout</button>
-      <div class="note" id="mpNote"></div>
-      <div id="mpList" style="margin-top:.6rem"></div>
-    </form>
-    <div class="mini"><div><b id="cashTotal">&#8377;0</b><span>Cash you paid</span></div><div><b id="cashSettled">&#8377;0</b><span>Settled by ConFixed</span></div><div><b id="cashPending">&#8377;0</b><span>Waiting for settlement</span></div></div>
-    <div id="rcptList"></div>
-    <div id="cashList"></div>
-  </div>
-
-  <div class="box"><h3>Points Activity</h3><div id="histList"></div></div>
-</div>
-
-<div class="modal" id="modal"><div class="card2" id="modalBody"></div></div>
 <div class="toast" id="toast"></div>
-<footer>
-  <div class="foot">
-    <div><h4>ConFixed</h4><p>Build Stronger, Finish Better</p></div>
-    <div><h4>Pages</h4><a href="index.html">Home</a><a href="products.html">Products</a><a href="about.html">About Us</a><a href="contact.html">Contact</a><a href="careers.html">Careers</a><a href="employee-login.html">Employee Login</a><a href="dealer-login.html">Dealer Login</a></div>
-    <div><h4>Contact</h4><a href="mailto:support@confixed.com">support@confixed.com</a><a href="https://wa.me/918001513568" target="_blank" rel="noopener">+91 8001513568</a></div>
-  </div>
-  <div class="copy">&copy; 2026 <strong>ConFixed Buildochem</strong>. All rights reserved.</div>
-</footer>
-<script src="script.js"></script>
-<script src="dealer.js"></script>
-<script src="rewards.js?v=7"></script>
+
+<script>
+(function () {
+  'use strict';
+  function $(id) { return document.getElementById(id); }
+  function el(t, c, x) { var e = document.createElement(t); if (c) e.className = c; if (x !== undefined && x !== null) e.textContent = x; return e; }
+  function fmt(n) { return Number(n || 0).toLocaleString('en-IN'); }
+  function inr(n) { return '\u20B9' + fmt(n); }
+  function note(id, msg, ok) { var n = $(id); if (!n) return; n.className = 'note ' + (ok ? 'ok' : 'err'); n.textContent = msg; n.style.display = 'block'; }
+  function toast(t) { var x = $('toast'); x.textContent = t; x.style.display = 'block'; setTimeout(function () { x.style.display = 'none'; }, 2500); }
+  function showErr(msg) { var e = $('pageErr'); e.textContent = msg; e.style.display = 'block'; }
+
+  async function api(method, path, body) {
+    var r = await fetch(path, { method: method, credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+    var d = {}; try { d = await r.json(); } catch (e) {}
+    if (r.status === 401) { location.replace('dealer-login.html'); throw new Error('login'); }
+    return { status: r.status, ok: r.status >= 200 && r.status < 300, data: d };
+  }
+
+  var S = null;
+
+  // ---------- build the page from the summary ----------
+  function render() {
+    var c = $('content'); c.innerHTML = ''; c.className = '';
+    var d = S.dealer || {};
+    $('welcome').textContent = (d.name || '') + ' \u00B7 ' + (d.shopName || '') + ' \u00B7 ' + (d.dealerId || '');
+
+    // 1. points balance
+    var b1 = el('div', 'box');
+    b1.appendChild(el('h2', '', 'Your points'));
+    var big = el('div', 'big', fmt(S.balance)); big.appendChild(el('small', '', '  points available'));
+    b1.appendChild(big);
+    b1.appendChild(el('p', 'hint', 'Total earned: ' + fmt(S.lifetime) + ' points'));
+    c.appendChild(b1);
+
+    // 2. target gifts with progress
+    var b2 = el('div', 'box'); b2.appendChild(el('h2', '', 'Target gifts'));
+    var ms = S.milestones || [], max = ms.length ? ms[ms.length - 1].points : 1;
+    var meter = el('div', 'meter'); var fill = el('div', 'fill'); fill.style.width = Math.min(100, S.lifetime / max * 100) + '%'; meter.appendChild(fill);
+    ms.forEach(function (m) {
+      var mk = el('div', 'mark' + (S.lifetime >= m.points ? ' on' : '')); mk.style.left = Math.min(100, m.points / max * 100) + '%';
+      mk.appendChild(el('i', '', S.lifetime >= m.points ? '\u2713' : '\uD83D\uDD12')); mk.appendChild(el('span', '', fmt(m.points)));
+      meter.appendChild(mk);
+    });
+    b2.appendChild(meter);
+    var nx = ms.filter(function (m) { return S.lifetime < m.points; })[0];
+    b2.appendChild(el('p', 'hint', nx ? fmt(nx.points - S.lifetime) + ' more points to unlock "' + nx.title + '"' : (ms.length ? 'All target gifts unlocked!' : 'No target gifts yet.')));
+    ms.forEach(function (m) {
+      var r = el('div', 'ms'); var t = el('div'); t.appendChild(el('b', '', m.title + ' \u00B7 ' + fmt(m.points) + ' points')); t.appendChild(el('small', '', m.description || ''));
+      r.appendChild(t);
+      if (S.lifetime >= m.points) {
+        var bt = el('button', '', 'Claim gift'); bt.onclick = function () { claim(m, bt); }; r.appendChild(bt);
+      } else r.appendChild(el('span', 'hint', 'Locked'));
+      b2.appendChild(r);
+    });
+    b2.appendChild(el('div', 'note', '')); b2.lastChild.id = 'msNote';
+    c.appendChild(b2);
+
+    // 3. bulk scanner
+    var b3 = el('div', 'box'); b3.appendChild(el('h2', '', 'Add points by scanning coupons'));
+    b3.appendChild(el('p', 'hint', 'Scan the QR code or the barcode on each coupon. Points are added after each scan. Scan as many coupons as you like, then press Finish.'));
+    var sb = el('div', 'bulk-buttons');
+    var startBtn = el('button', '', 'Start scanning'); var stopBtn = el('button', 'dark', 'Finish'); stopBtn.style.display = 'none'; stopBtn.style.marginLeft = '.4rem';
+    sb.appendChild(startBtn); sb.appendChild(stopBtn); b3.appendChild(sb);
+    var video = el('video'); video.setAttribute('playsinline', ''); video.muted = true; b3.appendChild(video);
+    var manual = el('div');
+    manual.appendChild(el('label', '', 'Or type a coupon code'));
+    var inp = el('input'); inp.placeholder = 'XXXX-XXXX-XXXX'; inp.autocapitalize = 'characters'; manual.appendChild(inp);
+    var addBtn = el('button', 'dark', 'Add points'); manual.appendChild(addBtn); b3.appendChild(manual);
+    b3.appendChild(el('div', 'note', '')); b3.lastChild.id = 'scanNote';
+    var sumLine = el('p', 'hint', ''); sumLine.id = 'sessionSum'; b3.appendChild(sumLine);
+    var list = el('div', 'bulk'); list.id = 'scanList'; b3.appendChild(list);
+    c.appendChild(b3);
+
+    // 4. contractor cash prizes
+    var b4 = el('div', 'box'); b4.appendChild(el('h2', '', 'Pay a contractor\u2019s cash prize'));
+    b4.appendChild(el('p', 'hint', 'Ask the contractor for the secret prize code under the scratch label, check it, pay the cash, then confirm.'));
+    var pin = el('input'); pin.placeholder = 'Secret prize code'; pin.autocapitalize = 'characters'; b4.appendChild(pin);
+    var pcheck = el('button', 'dark', 'Check prize'); b4.appendChild(pcheck);
+    var pconf = el('div', 'box'); pconf.style.display = 'none'; pconf.style.marginTop = '.8rem'; pconf.style.boxShadow = 'none'; pconf.style.border = '2px solid var(--teal)';
+    var pamt = el('div', 'big'); var ptext = el('p', 'hint'); var pok = el('button', '', 'Confirm: I paid the cash'); var pno = el('button', 'dark', 'Cancel'); pno.style.marginLeft = '.4rem';
+    pconf.appendChild(pamt); pconf.appendChild(ptext); pconf.appendChild(pok); pconf.appendChild(pno); b4.appendChild(pconf);
+    var pending = null;
+    b4.appendChild(el('div', 'note', '')); b4.lastChild.id = 'prizeNote';
+    b4.appendChild(el('p', '', '')); b4.lastChild.innerHTML = '<b>Cash prizes paid through you:</b> ' + inr(S.cashPaid ? S.cashPaid.inr : 0) + ' (' + fmt(S.cashPaid ? S.cashPaid.count : 0) + ')';
+    c.appendChild(b4);
+
+    // 5. record a scratch payout (manual)
+    var b5 = el('div', 'box'); b5.appendChild(el('h2', '', 'Record a scratch cash payout'));
+    b5.appendChild(el('p', 'hint', 'Use this when a payout was made without scanning the prize code.'));
+    var mName = el('input'); mName.placeholder = 'Contractor / applicator name';
+    var mPhone = el('input'); mPhone.placeholder = 'Phone (optional)'; mPhone.type = 'tel';
+    var mAmt = el('input'); mAmt.placeholder = 'Amount paid (\u20B9)'; mAmt.type = 'number'; mAmt.min = 10; mAmt.max = 50000;
+    var mProd = el('input'); mProd.placeholder = 'Product / coupon (optional)';
+    var mRef = el('input'); mRef.placeholder = 'Reference or note (optional)';
+    [mName, mPhone, mAmt, mProd, mRef].forEach(function (x) { b5.appendChild(x); });
+    var mBtn = el('button', '', 'Record payout'); b5.appendChild(mBtn);
+    b5.appendChild(el('div', 'note', '')); b5.lastChild.id = 'mpNote';
+    var mList = el('div'); mList.id = 'mpList'; (S.manualPayouts || []).forEach(function (x) {
+      mList.appendChild(el('div', 'row', null)); var rr = mList.lastChild;
+      rr.appendChild(el('span', '', new Date(x.created_at).toLocaleDateString('en-IN') + ' \u00B7 ' + x.contractor_name + (x.product ? ' \u00B7 ' + x.product : '')));
+      rr.appendChild(el('span', 'pos', inr(x.amount_inr)));
+    });
+    b5.appendChild(mList); c.appendChild(b5);
+
+    // 6. recent activity
+    var b6 = el('div', 'box'); b6.appendChild(el('h2', '', 'Recent points activity'));
+    if (!(S.history || []).length) b6.appendChild(el('p', 'hint', 'No activity yet. Scan your first coupon.'));
+    (S.history || []).forEach(function (x) {
+      var r = el('div', 'row'); r.appendChild(el('span', '', (x.type === 'scan' ? x.note : x.note || x.type) + ' \u00B7 ' + new Date(x.created_at).toLocaleDateString('en-IN')));
+      r.appendChild(el('span', x.points > 0 ? 'pos' : 'neg', (x.points > 0 ? '+' : '') + fmt(x.points))); b6.appendChild(r);
+    });
+    c.appendChild(b6);
+
+    // ----- handlers -----
+    async function claim(m, bt) {
+      if (!confirm('Claim "' + m.title + '"?')) return;
+      bt.disabled = true;
+      try {
+        var r = await api('POST', '/api/rewards/claim', { milestoneId: m.id });
+        if (r.ok) { note('msNote', '"' + r.data.title + '" claimed. ConFixed will contact you for delivery.', true); await reload(); }
+        else note('msNote', r.data.error || 'Could not claim this gift.', false);
+      } catch (e) { note('msNote', 'Network error. Please try again.', false); }
+      bt.disabled = false;
+    }
+    async function scanOne(raw) {
+      var code = String(raw || '').trim(); if (!code) return;
+      var r = await api('POST', '/api/rewards/scan', { code: code });
+      if (r.ok && r.data.success) {
+        session.count++; session.pts += r.data.points;
+        var row = el('div', 'row'); row.appendChild(el('span', '', '+' + fmt(r.data.points) + ' \u00B7 ' + r.data.product)); row.appendChild(el('span', 'pos', 'added'));
+        list.insertBefore(row, list.firstChild);
+        sumLine.textContent = session.count + ' coupon(s) added this session \u00B7 +' + fmt(session.pts) + ' points';
+        S.balance = r.data.balance; S.lifetime = r.data.lifetime; updateBalance();
+        toast('+' + fmt(r.data.points) + ' points');
+        if (r.data.unlocked && r.data.unlocked.length) toast('New target gift unlocked!');
+        return true;
+      }
+      note('scanNote', (r.data && r.data.error) || 'This coupon could not be added.', false);
+      return false;
+    }
+    var session = { count: 0, pts: 0 }, seen = {}, reader = null, stream = null;
+    function updateBalance() { var big2 = document.querySelector('.big'); if (big2) big2.firstChild.textContent = fmt(S.balance); }
+    function normalize(raw) { var m = String(raw || '').toUpperCase().match(/[A-Z0-9]{4}-?[A-Z0-9]{4}-?[A-Z0-9]{4}/); if (m) return m[0]; try { var c = new URL(raw).searchParams.get('c'); if (c) return c; } catch (e) {} return String(raw).replace(/\s+/g, ''); }
+    function stopScan() { reader = null; if (stream) { stream.getTracks().forEach(function (t) { t.stop(); }); stream = null; } video.style.display = 'none'; stopBtn.style.display = 'none'; startBtn.textContent = 'Start scanning'; startBtn.disabled = false; }
+    startBtn.onclick = async function () {
+      if (!('BarcodeDetector' in window) || !navigator.mediaDevices) { note('scanNote', 'Camera scanning is not supported in this browser. Type the code below.', false); return; }
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+        video.srcObject = stream; video.style.display = 'block'; await video.play();
+        var fm = await BarcodeDetector.getSupportedFormats(), want = ['qr_code', 'code_128'].filter(function (x) { return fm.indexOf(x) >= 0; });
+        var det = new BarcodeDetector({ formats: want.length ? want : undefined });
+        reader = det; stopBtn.style.display = 'inline-block'; startBtn.textContent = 'Scanning\u2026'; startBtn.disabled = true;
+        (async function loop() {
+          while (reader === det) {
+            try {
+              var found = await det.detect(video);
+              for (var i = 0; i < found.length; i++) {
+                var code = normalize(found[i].rawValue);
+                if (!code || seen[code]) continue;           // never add the same coupon twice in one session
+                seen[code] = true; await scanOne(code);
+              }
+            } catch (e) {}
+            await new Promise(function (r) { setTimeout(r, 300); });
+          }
+        })();
+      } catch (e) { stopScan(); note('scanNote', 'Could not open the camera. Allow camera access or type the code.', false); }
+    };
+    stopBtn.onclick = function () { stopScan(); note('scanNote', 'Session finished: ' + session.count + ' coupon(s), +' + fmt(session.pts) + ' points.', true); };
+    addBtn.onclick = async function () { var v = inp.value; inp.value = ''; if (v.trim()) { var code = normalize(v); if (seen[code]) return note('scanNote', 'Already added in this session.', false); seen[code] = true; await scanOne(code); } };
+    inp.onkeydown = function (e) { if (e.key === 'Enter') addBtn.onclick(); };
+
+    pcheck.onclick = async function () {
+      var v = pin.value.trim(); if (!v) return; pcheck.disabled = true; pending = null;
+      try {
+        var r = await api('POST', '/api/rewards/prize', { code: v, confirm: false });
+        if (r.ok && r.data.success) { pending = v; pamt.textContent = inr(r.data.amountInr); ptext.textContent = 'Prize for ' + r.data.product + '. Pay the cash, then confirm.'; pconf.style.display = 'block'; }
+        else note('prizeNote', (r.data && r.data.error) || 'Could not check this prize.', false);
+      } catch (e) { note('prizeNote', 'Network error. Please try again.', false); }
+      pcheck.disabled = false;
+    };
+    pno.onclick = function () { pending = null; pconf.style.display = 'none'; };
+    pok.onclick = async function () {
+      if (!pending) return; pok.disabled = true;
+      try {
+        var r = await api('POST', '/api/rewards/prize', { code: pending, confirm: true });
+        if (r.ok && r.data.confirmed) { note('prizeNote', 'Recorded: ' + inr(r.data.amountInr) + ' paid to the contractor.', true); pin.value = ''; pconf.style.display = 'none'; await reload(); }
+        else note('prizeNote', (r.data && r.data.error) || 'Could not record the payment.', false);
+      } catch (e) { note('prizeNote', 'Network error. Please try again.', false); }
+      pok.disabled = false;
+    };
+
+    mBtn.onclick = async function () {
+      mBtn.disabled = true;
+      try {
+        var r = await api('POST', '/api/rewards/payouts', { contractorName: mName.value, phone: mPhone.value, amountInr: Number(mAmt.value), product: mProd.value, note: mRef.value });
+        if (r.status === 201) { note('mpNote', 'Recorded ' + inr(r.data.amountInr) + ' paid to ' + r.data.contractorName + '.', true); await reload(); }
+        else note('mpNote', (r.data && r.data.error) || 'Could not record the payout.', false);
+      } catch (e) { note('mpNote', 'Network error. Please try again.', false); }
+      mBtn.disabled = false;
+    };
+  }
+
+  async function reload() {
+    try {
+      var r = await api('GET', '/api/rewards/summary');
+      if (!r.ok) { showErr(r.data.error || 'Could not load your dashboard. Please refresh.'); return; }
+      S = r.data; render();
+    } catch (e) { /* login redirect */ }
+  }
+
+  $('logout').onclick = async function (e) { e.preventDefault(); try { await fetch('/api/logout', { method: 'POST', credentials: 'same-origin' }); } catch (x) {} location.href = 'dealer-login.html'; };
+
+  // a coupon QR opened this page as /dealer-dashboard?c=CODE: remember it, then add it after loading
+  var pendingCode = null;
+  try { var qc = new URLSearchParams(location.search).get('c'); if (qc) { pendingCode = qc; history.replaceState(null, '', location.pathname); } } catch (e) {}
+
+  reload().then(function () {
+    if (pendingCode && S) {
+      var btn = document.querySelector('#scanList') ? null : null;
+      fetch('/api/rewards/scan', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: pendingCode }) })
+        .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
+        .then(function (x) { if (x.ok && x.d.success) { toast('+' + fmt(x.d.points) + ' points added'); return reload(); } })
+        .catch(function () {});
+    }
+  });
+})();
+</script>
 </body>
 </html>

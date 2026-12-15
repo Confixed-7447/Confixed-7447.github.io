@@ -5,7 +5,7 @@
 <link rel="icon" type="image/png" href="/1796315458319.png">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="robots" content="noindex, nofollow">
-<title>Dual Coupons | ConFixed (v4)</title>
+<title>Dual Coupons | ConFixed (v5)</title>
 <style>
 :root{--teal:#009999;--teal-d:#007777;--black:#111;--bg:#f4f8f8;--red:#c0392b}
 *{box-sizing:border-box}
@@ -31,18 +31,21 @@ table.t{width:100%;border-collapse:collapse;font-size:.9rem}table.t td,table.t t
 .c-head{height:6.2mm;background:#009999;color:#fff;display:flex;align-items:center;justify-content:space-between;padding:0 1.8mm;flex:none}
 .c-logo-box{background:#fff;border-radius:1mm;width:13mm;height:4.6mm;display:flex;align-items:center;justify-content:center;overflow:hidden;font-weight:800;font-size:2.4mm;color:#111}
 .c-logo{max-width:12.4mm;max-height:4.2mm}
-.c-tok{font:700 2mm/1 'Courier New',monospace;letter-spacing:.1mm}.c-ser{font-size:2.1mm;font-weight:700}
+.c-prodname{flex:1;min-width:0;margin:0 1.5mm;text-align:center;font-size:2.3mm;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.c-ser{font-size:2.1mm;font-weight:700;white-space:nowrap}
 .c-body{flex:1;display:flex;min-height:0}
 .c-cash{width:36mm;padding:1.2mm 1.8mm;border-right:.3mm dashed #8fa3a3;display:flex;flex-direction:column;justify-content:space-between}
 .c-h{font-size:1.9mm;font-weight:800;letter-spacing:.15mm;color:#8a6d00;text-transform:uppercase;line-height:1.15}
-.c-amt{color:#111;font-weight:900;line-height:1;display:flex;align-items:baseline}.c-amt span{font-size:4.2mm;margin-right:.6mm}.c-amt b{font-size:9.5mm}
+.c-amt{color:#111;font-weight:900;line-height:1;display:flex;align-items:baseline}.c-amt span{font-size:4.2mm;margin-right:.6mm}.c-amt b{font-size:8mm}
 .c-code-lbl{font-size:1.8mm;color:#555}
-.c-scratch{position:relative;height:5mm;border:.3mm dashed #b8860b;border-radius:1.2mm;background:#fff8e1;display:flex;align-items:center;justify-content:center;font:700 3mm 'Courier New',monospace;letter-spacing:.3mm}
+.c-scratch{position:relative;height:5.6mm;border:.3mm dashed #b8860b;border-radius:1.2mm;background:#fff;padding:.5mm 1mm}
+.c-pbar{width:100%;height:100%;display:block}
 .c-note{font-size:1.8mm;color:#555;line-height:1.2}
+.c-prod{font-size:2.9mm;font-weight:900;color:#111;line-height:1.1;max-height:6.4mm;overflow:hidden;text-transform:uppercase;border-top:.2mm solid #b8860b;padding-top:.6mm}.c-note span{font:700 1.8mm 'Courier New',monospace;color:#222}
 .c-cash.none .c-amt,.c-cash.none .c-code{display:none}.c-cash.none .c-h{color:#007777}
 .c-pts{flex:1;padding:1.2mm 1.5mm;display:flex;flex-direction:column;align-items:center;justify-content:space-between}
 .c-h2{font-size:2mm;font-weight:800;letter-spacing:.2mm;color:#007777}
-.c-qr{width:19.5mm;height:19.5mm;display:block}
+.c-qr{width:15mm;height:15mm;display:block}
+.c-bc{width:25mm;height:5.2mm;display:block}
 .c-pv{color:#007777;line-height:1}.c-pv b{font-size:3.4mm;font-weight:900}.c-pv small{font-size:2mm;font-weight:800;margin-left:.4mm}
 .c-scr{position:absolute;left:0;top:0;width:100%;height:100%;border-radius:1mm;touch-action:none;cursor:crosshair}
 .c-wm{position:absolute;left:0;top:0;right:0;bottom:0;display:none;align-items:center;justify-content:center;font-size:5mm;font-weight:800;color:rgba(200,0,0,.2);transform:rotate(-14deg);pointer-events:none;text-align:center}
@@ -70,7 +73,7 @@ table.t{width:100%;border-collapse:collapse;font-size:.9rem}table.t td,table.t t
     <h2>Contractor cash prizes (printed on every coupon)</h2>
     <label style="margin-top:0"><input type="checkbox" id="usePrize" checked style="width:auto;margin-right:.5rem">Print a visible cash prize (&#8377;10 to &#8377;500) on every coupon</label>
     <div id="prizeBox">
-      <p class="note">Decide how many coupons carry each prize amount. The batch gets exactly these shares, and the prizes are shuffled across the batch. Each prize also gets its own <b>secret prize code</b> (printed under a scratch label), which is what the dealer enters to pay the contractor.</p>
+      <p class="note">Decide how many coupons carry each prize amount. The batch gets exactly these shares, and the prizes are shuffled across the batch. Each prize also gets its own secret code, printed only as a <b>barcode</b> under a scratch label. The dealer scans that barcode to pay the contractor.</p>
       <div id="presets"></div>
       <table class="t"><thead><tr><th>Prize (&#8377;)</th><th>Share (%)</th><th>Coupons</th><th>Cost (&#8377;)</th><th></th></tr></thead><tbody id="tiers"></tbody></table>
       <button class="ghost sm" id="addTier">+ Add prize amount</button><button class="ghost sm" id="fixTier">Make shares total 100%</button>
@@ -79,11 +82,11 @@ table.t{width:100%;border-collapse:collapse;font-size:.9rem}table.t td,table.t t
   </div>
   <div class="box">
     <div class="warn" id="realWarn"><b>Real coupons are created in the system the moment you press the button.</b> The QR codes and the secret prize codes are shown only once, so download the PDF and the CSV backup before closing this page. If you notice a mistake later, use <b>Delete batch</b> in Loyalty &rarr; Coupons (possible until a coupon of that batch is used).</div>
-    <label><input type="checkbox" id="cover" checked style="width:auto;margin-right:.5rem">Show a silver scratch cover over the secret prize code in the preview (try it)</label>
+    <label><input type="checkbox" id="cover" checked style="width:auto;margin-right:.5rem">Show a silver scratch cover over the prize barcode in the preview (try it)</label>
     <button id="genBtn">Generate &amp; preview</button>
     <div class="msg" id="status"></div>
     <div id="actions" style="display:none"><button id="pdfBtn" class="dark">Download PDF</button><button id="printBtn" class="dark">Print</button><button id="csvBtn" class="dark">Download CSV backup</button></div>
-    <p class="note">24 coupons per A4 page (3 &times; 8), each 66 &times; 35 mm: the left half is the contractor&rsquo;s cash prize, the right half is the dealer&rsquo;s points QR. Print at 100% scale (no &ldquo;fit to page&rdquo;) and cut along the dashed lines. <b>The silver cover is preview only:</b> the PDF and print show the secret prize code, so stick a scratch-off label over each printed code box, and keep the PDF and CSV private.</p>
+    <p class="note">24 coupons per A4 page (3 &times; 8), each 66 &times; 35 mm: the left half is the contractor&rsquo;s cash prize (with the product name at the top), the right half is the dealer&rsquo;s points QR. Print at 100% scale (no &ldquo;fit to page&rdquo;) and cut along the dashed lines. <b>The silver cover is preview only:</b> the PDF and print show the secret prize code, so stick a scratch-off label over each printed barcode box, and keep the PDF and CSV private.</p>
   </div>
 </div>
 <div id="preview"></div>
@@ -94,20 +97,20 @@ table.t{width:100%;border-collapse:collapse;font-size:.9rem}table.t td,table.t t
   <div class="coupon">
     <div class="c-head">
       <div class="c-logo-box"><img class="c-logo" data-f="logo" alt="ConFixed"></div>      <!-- brand logo -->
-      <div class="c-tok" data-f="token"></div>                                          <!-- dealer code (same as the QR) -->
       <div class="c-ser">No. <span data-f="serial"></span></div>                         <!-- sequential serial -->
     </div>
     <div class="c-body">
       <div class="c-cash">                                                              <!-- SECTION 1: contractor cash prize -->
         <div class="c-h">Applicator / Contractor Cash Prize</div>
         <div class="c-amt"><span>&#8377;</span><b data-f="prize"></b></div>            <!-- visible prize amount -->
-        <div class="c-code"><div class="c-code-lbl">Secret prize code (scratch)</div>
-          <div class="c-scratch" data-f="scratch"><span data-f="prizecode"></span></div></div>   <!-- secret prize code -->
-        <div class="c-note">Show to your dealer to collect the cash.</div>
+        <div class="c-code"><div class="c-code-lbl">Scratch &middot; show to dealer for cash</div>
+          <div class="c-scratch" data-f="scratch"><canvas class="c-pbar" data-f="pbar"></canvas></div></div>   <!-- prize BARCODE (the number itself is not printed) -->
+        <div class="c-prod" data-f="product"></div>                                       <!-- product name -->
       </div>
       <div class="c-pts">                                                               <!-- SECTION 2: dealer points -->
         <div class="c-h2">DEALER POINTS</div>
         <canvas class="c-qr" data-f="qr"></canvas>                                      <!-- QR code that credits the dealer -->
+        <canvas class="c-bc" data-f="bc"></canvas>                                      <!-- Code 128 barcode of the dealer code: fast bulk scanning -->
         <div class="c-pv"><b data-f="points"></b><small>POINTS</small></div>           <!-- point value -->
       </div>
     </div>
@@ -120,6 +123,7 @@ table.t{width:100%;border-collapse:collapse;font-size:.9rem}table.t td,table.t t
   var $ = function (id) { return document.getElementById(id); };
   var LOGO = '/file_000000000f1882128d5e4441aa72ca8b.png', PER = 24;
   var LIB = {
+    barcode: 'https://cdnjs.cloudflare.com/ajax/libs/jsbarcode/3.9.0/JsBarcode.all.min.js',
     qr: ['https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js', 'https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js'],
     h2c: 'https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js',
     pdf: 'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js'
@@ -141,6 +145,10 @@ table.t{width:100%;border-collapse:collapse;font-size:.9rem}table.t td,table.t t
     if (window.qrcode) return;
     for (var i = 0; i < LIB.qr.length; i++) { try { await load(LIB.qr[i]); if (window.qrcode) return; } catch (e) { /* try the next address */ } }
     throw new Error('Could not load the QR code library. Check your internet connection.');
+  }
+  async function loadCodes() { // QR code + barcode libraries
+    await loadQr(); if (!window.JsBarcode) await load(LIB.barcode);
+    if (!window.JsBarcode) throw new Error('Could not load the barcode library. Check your internet connection.');
   }
   function say(t, err) { var s = $('status'); s.textContent = t; s.className = 'msg' + (err ? ' err' : ''); }
   function pad(n, w) { n = String(n); while (n.length < w) n = '0' + n; return n; }
@@ -207,10 +215,11 @@ table.t{width:100%;border-collapse:collapse;font-size:.9rem}table.t td,table.t t
   function couponEl(it, withCover) {
     var c = $('tpl').content.firstElementChild.cloneNode(true);
     function f(n) { return c.querySelector('[data-f="' + n + '"]'); }
-    f('serial').textContent = it.serial; f('points').textContent = it.points; f('token').textContent = it.token;
+    f('serial').textContent = it.serial; f('points').textContent = it.points; f('product').textContent = it.product; f('product').textContent = it.product;
     var logo = f('logo'); logo.onerror = function () { var t = document.createElement('span'); t.textContent = 'ConFixed'; logo.replaceWith(t); }; logo.src = LOGO;
     drawQr(f('qr'), it.qrUrl);
-    if (it.prize > 0) { f('prize').textContent = it.prize; f('prizecode').textContent = it.prizeCode; if (withCover) addCover(f('scratch')); }
+    window.JsBarcode(f('bc'), it.token.replace(/-/g, ''), { format: 'CODE128', width: 1.3, height: 40, displayValue: false, margin: 0 });
+    if (it.prize > 0) { f('prize').textContent = it.prize; window.JsBarcode(f('pbar'), it.prizeCode.replace(/-/g, ''), { format: 'CODE128', width: 4, height: 60, displayValue: false, margin: 0 }); if (withCover) addCover(f('scratch')); }
     else { c.querySelector('.c-cash').className = 'c-cash none'; }
     if (sample) c.classList.add('sample');
     return c;
@@ -256,7 +265,7 @@ table.t{width:100%;border-collapse:collapse;font-size:.9rem}table.t td,table.t t
       }
       var w = Math.max(4, String(start + codes.length - 1).length);
       items = codes.map(function (c, i) { return { token: c, serial: pad(start + i, w), points: points, product: name, prize: prizes[i] || 0, prizeCode: pcodes[i] || '', qrUrl: base + '/dealer-dashboard?c=' + c.replace(/-/g, '') }; });
-      say('Preparing QR codes\u2026'); await loadQr(); renderPreview();
+      say('Preparing QR codes and barcodes\u2026'); await loadCodes(); renderPreview();
       var money = items.reduce(function (t, it) { return t + it.prize; }, 0);
       $('actions').style.display = 'block';
       say(items.length + ' coupons ready (' + Math.ceil(items.length / PER) + ' pages)' + (money ? ', prize money ' + inr(money) : '') + '. ' + (sample ? 'Sample only: these codes are not valid.' : 'Download the PDF and CSV now; the QR codes and prize codes cannot be shown again.'));
@@ -269,7 +278,7 @@ table.t{width:100%;border-collapse:collapse;font-size:.9rem}table.t td,table.t t
     if (busy || !items.length) return; busy = true; $('pdfBtn').disabled = true;
     var stage = null;
     try {
-      say('Loading PDF tools\u2026'); await Promise.all([loadQr(), load(LIB.h2c), load(LIB.pdf)]);
+      say('Loading PDF tools\u2026'); await Promise.all([loadCodes(), load(LIB.h2c), load(LIB.pdf)]);
       var pdf = new window.jspdf.jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait' });
       stage = document.createElement('div'); stage.style.cssText = 'position:fixed;left:-10000px;top:0;width:210mm'; document.body.appendChild(stage);
       var pages = chunk(items, PER), scale = /Mobi|Android/i.test(navigator.userAgent) ? 3.125 : 4; // 3.125 = 300 dpi on A4
@@ -291,7 +300,7 @@ table.t{width:100%;border-collapse:collapse;font-size:.9rem}table.t td,table.t t
   }
   async function printAll() {
     if (!items.length) return;
-    try { await loadQr(); } catch (e) { return say(e.message, true); }
+    try { await loadCodes(); } catch (e) { return say(e.message, true); }
     var pa = $('printArea'); pa.innerHTML = ''; chunk(items, PER).forEach(function (l) { pa.appendChild(sheetEl(l, false)); });
     window.onafterprint = function () { pa.innerHTML = ''; }; window.print();
   }
