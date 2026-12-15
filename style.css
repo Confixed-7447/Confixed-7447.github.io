@@ -73,7 +73,7 @@ nav{gap:1rem}nav a{font-size:.9rem}
 @media(max-width:1100px) and (min-width:801px){nav{gap:.7rem}nav a{font-size:.82rem}.logo img{height:44px}nav a.emp,nav a.dealer{padding:.3rem .6rem}}
 @media(max-width:800px){nav a.emp{margin:.6rem .6rem 0;text-align:center}}
 /* Product images: one fixed frame for every product, image fills it with object-fit: cover */
-.pimg-wrap{width:100%;height:180px;border-radius:8px;overflow:hidden;background:#e3eaea;margin-bottom:.9rem;display:flex;align-items:center;justify-content:center;flex:none}
-.pimg-wrap img.pimg{width:100%;height:100%;object-fit:cover;display:block}
+.pimg-wrap{width:100%;aspect-ratio:4/3;height:auto;border-radius:8px;overflow:hidden;background:#e3eaea;margin-bottom:.9rem;display:flex;align-items:center;justify-content:center;flex:none}
+.pimg-wrap img.pimg{width:100%;height:100%;object-fit:cover;object-position:center;display:block}
 .pimg-wrap .ph{font-weight:800;color:#007777;letter-spacing:.5px;font-size:1rem}
 .card .pimg{width:100%;height:100%;object-fit:cover}

@@ -15,7 +15,7 @@ window.addEventListener('load', function () {
         if (c !== 'All' && cat !== c) return;
         var card = el('div', 'card');
         var frame = el('div', 'pimg-wrap');
-        if (p.image) { var im = el('img', 'pimg'); im.src = p.image; im.alt = p.name; im.loading = 'lazy'; im.decoding = 'async'; frame.appendChild(im); }
+        if (p.image) { var im = el('img', 'pimg'); im.src = p.image; im.alt = p.name; im.loading = 'lazy'; im.decoding = 'async'; im.style.objectFit = 'cover'; im.style.width = '100%'; im.style.height = '100%'; frame.appendChild(im); }
         else frame.appendChild(el('span', 'ph', 'ConFixed'));
         card.appendChild(frame);
         card.appendChild(el('span', 'tag', cat));
