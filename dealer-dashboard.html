@@ -52,6 +52,15 @@ video{width:100%;max-height:300px;background:#000;border-radius:8px;display:none
 .panel-cash .box button:disabled{opacity:.5}
 .panel-cash .box input:focus{outline:2px solid #f0c24b;border-color:#f0c24b}
 .meter-wrap{position:relative}
+.subtabs{display:flex;gap:.4rem;flex-wrap:wrap;margin-bottom:1rem;background:#e9edf5;padding:.35rem;border-radius:12px}
+.subtab{flex:1 1 150px;padding:.6rem .8rem;border:0;border-radius:9px;background:transparent;color:#1f2a44;font-weight:700;cursor:pointer;font-size:.92rem}
+.subtab.on{background:#1f2a44;color:#f0c24b}
+.ledger{width:100%;border-collapse:collapse;font-size:.85rem;background:#fff}
+.ledger th,.ledger td{padding:.45rem .5rem;border-bottom:1px solid #e3eaea;text-align:left;vertical-align:top}
+.ledger th{background:#f0f3f9;color:#1f2a44}
+.ledger td small{display:block;color:#666}
+.ledger .n{text-align:right;white-space:nowrap}
+.ledger td.pos{color:#0a7a4a;font-weight:700}.ledger td.neg{color:#b03a2e;font-weight:700}
 @media (max-width:520px){.tab{flex:1 1 100%}.panel-cash{padding:.6rem;border-radius:14px}}
 </style>
 </head>
@@ -151,8 +160,19 @@ video{width:100%;max-height:300px;background:#000;border-radius:8px;display:none
     var list = el('div', 'bulk'); list.id = 'scanList'; b3.appendChild(list);
     c.appendChild(b3);
 
-    // 3a. cash bar + "Claim the money" (Contractor Cash panel)
-    c = panelB;
+    // Contractor Cash: three sub-tabs
+    var subBar = el('div', 'subtabs');
+    var subBtn = { scan: el('button', 'subtab', 'Scan Price Code'), claim: el('button', 'subtab', 'Claim Cash'), ledger: el('button', 'subtab', 'Cash Transactions') };
+    var subP = { scan: el('div', 'subpanel'), claim: el('div', 'subpanel'), ledger: el('div', 'subpanel') };
+    ['scan', 'claim', 'ledger'].forEach(function (k) { subBar.appendChild(subBtn[k]); panelB.appendChild(subP[k]); });
+    panelB.insertBefore(subBar, panelB.firstChild);
+    var subCur = sessionStorage.getItem('cf_cash_sub') || 'claim';
+    function showSub(k) { subCur = k; sessionStorage.setItem('cf_cash_sub', k); ['scan', 'claim', 'ledger'].forEach(function (x) { subP[x].style.display = x === k ? 'block' : 'none'; subBtn[x].className = 'subtab' + (x === k ? ' on' : ''); }); }
+    ['scan', 'claim', 'ledger'].forEach(function (k) { subBtn[k].onclick = function () { showSub(k); }; });
+    showSub(subCur);
+
+    // 3a. Claim Cash: available amount and the claim form
+    c = subP.claim;
     var cc = S.cashClaims || { accumulated: 0, pending: 0, approved: 0, claimed: 0, available: 0, minClaim: 100, claims: [] };
     var cw = el('div', 'box'); cw.appendChild(el('h2', '', 'Scanned cash & claims'));
     var big = el('div', ''); big.style.cssText = 'text-align:center;padding:.8rem 0 .6rem';
@@ -187,26 +207,37 @@ video{width:100%;max-height:300px;background:#000;border-radius:8px;display:none
       cbtn.disabled = false;
     };
 
-    // 3b. collapsible: cash prize payments and their settlement (Contractor Cash panel)
-    c = panelB;
-    var tx = el('details', 'box');
-    var txs = el('summary', '', 'Cash Prize Payments Transactions'); txs.style.cssText = 'font-weight:800;font-size:1.05rem;cursor:pointer'; tx.appendChild(txs);
-    var txList = S.payouts || [], pendingN = txList.filter(function (p) { return p.settlement === 'pending'; }).length;
-    tx.appendChild(el('p', 'hint', txList.length + ' payment(s) \u00B7 ' + pendingN + ' awaiting settlement by ConFixed'));
-    if (!txList.length) tx.appendChild(el('p', 'hint', 'No cash prize payments yet.'));
-    txList.forEach(function (p) {
-      var rw = el('div', 'row'); var d = el('div');
-      d.appendChild(el('b', '', inr(p.amount_inr) + ' \u00B7 ' + (p.contractor_ref || 'No reference')));
-      d.appendChild(el('small', '', new Date(p.redeemed_at).toLocaleString('en-IN') + ' \u00B7 ' + (p.product || '') + ' \u00B7 ' + (p.batch || '')));
-      rw.appendChild(d);
-      var st = p.settlement === 'cash' ? 'Paid in cash' : 'Awaiting settlement';
-      rw.appendChild(el('span', p.settlement === 'pending' ? 'hint' : 'pos', st));
-      tx.appendChild(rw);
+    // Cash Transactions: passbook ledger with running balance
+    c = subP.ledger;
+    var evs = [];
+    (S.payouts || []).forEach(function (p) { evs.push({ t: p.redeemed_at, cr: p.amount_inr, dr: 0, what: 'Scanned prize code', ref: (p.product || '') + (p.batch ? ' \u00B7 ' + p.batch : '') }); });
+    (cc.claims || []).forEach(function (x) {
+      evs.push({ t: x.created_at, cr: 0, dr: x.amount_inr, what: 'Claim submitted', ref: x.status === 'pending' ? 'Waiting for ConFixed' : x.status === 'approved' ? 'Approved' : 'Dismissed' });
+      if (x.status === 'rejected' && x.decided_at) evs.push({ t: x.decided_at, cr: x.amount_inr, dr: 0, what: 'Claim dismissed (returned)', ref: x.note || '' });
+      if (x.status === 'approved' && x.decided_at) evs.push({ t: x.decided_at, cr: 0, dr: 0, what: 'Claim approved', ref: 'Paid by ConFixed' });
     });
-    c.appendChild(tx);
+    evs.sort(function (a, b) { return new Date(a.t) - new Date(b.t); });
+    var run = 0;
+    c.appendChild(el('p', 'hint', 'Every scanned amount and claim, in date order. The balance is the amount still available to claim.'));
+    if (!evs.length) c.appendChild(el('p', 'hint', 'No transactions yet.'));
+    else {
+      var tb = el('table', 'ledger'); var hd = el('tr');
+      ['Date & time', 'Details', 'Credit', 'Debit', 'Balance'].forEach(function (h, k) { hd.appendChild(el('th', k > 1 ? 'n' : '', h)); }); tb.appendChild(hd);
+      evs.forEach(function (e) {
+        run += e.cr - e.dr;
+        var tr = el('tr');
+        tr.appendChild(el('td', '', new Date(e.t).toLocaleString('en-IN')));
+        var dt = el('td'); dt.appendChild(el('b', '', e.what)); if (e.ref) dt.appendChild(el('small', '', e.ref)); tr.appendChild(dt);
+        tr.appendChild(el('td', 'n pos', e.cr ? inr(e.cr) : ''));
+        tr.appendChild(el('td', 'n neg', e.dr ? inr(e.dr) : ''));
+        tr.appendChild(el('td', 'n', inr(run)));
+        tb.appendChild(tr);
+      });
+      c.appendChild(el('div', 'scroll')); c.lastChild.appendChild(tb);
+    }
 
-    // 4. contractor cash prizes (Contractor Cash panel)
-    c = panelB;
+    // 4. Scan Price Code: check and confirm contractor prize codes
+    c = subP.scan;
     var b4 = el('div', 'box'); b4.appendChild(el('h2', '', 'Pay a contractor\u2019s cash prize'));
     b4.appendChild(el('p', 'hint', 'Ask the contractor for the secret prize code under the scratch label, check it, pay the cash, then confirm.'));
     var pin = el('input'); pin.placeholder = 'Secret prize code'; pin.autocapitalize = 'characters'; b4.appendChild(pin);
