@@ -708,10 +708,28 @@ async function adminProductSave({ request, env }) {
     .bind(sku, name, points, active, b.published === false ? 0 : 1, clean(b.category, 60),
       String(b.description || '').trim().slice(0, 1000), clean(b.price, 40), imageId, order, b.removeImage ? 1 : 0).run();
   // tidy up images nobody uses any more (only ones older than 1 hour, so a fresh upload is never lost)
-  await env.DB.prepare('DELETE FROM product_images WHERE created_at < ? AND id NOT IN (SELECT image_id FROM products WHERE image_id IS NOT NULL)')
-    .bind(Date.now() - 3600000).run();
+  await removeUnusedImages(env);
   return json({ success: true, sku });
 }
+// Every image id referenced anywhere (products, landing page, SEO settings). Checked as text so new settings
+// that reference images are protected automatically.
+async function referencedImageIds(env) {
+  const ids = new Set();
+  const grab = (txt) => { for (const m of String(txt || '').matchAll(/[a-f0-9]{24}/g)) ids.add(m[0]); };
+  (await env.DB.prepare('SELECT image_id FROM products WHERE image_id IS NOT NULL').all()).results.forEach((r) => grab(r.image_id));
+  (await env.DB.prepare('SELECT v FROM site_content').all()).results.forEach((r) => grab(r.v));
+  return ids;
+}
+// Deletes only photos that are older than an hour AND not referenced anywhere.
+async function removeUnusedImages(env) {
+  const used = await referencedImageIds(env);
+  const old = (await env.DB.prepare('SELECT id FROM product_images WHERE created_at < ?').bind(Date.now() - 3600000).all()).results;
+  const dead = old.filter((r) => !used.has(r.id));
+  for (let i = 0; i < dead.length; i += 50) {
+    await env.DB.batch(dead.slice(i, i + 50).map((r) => env.DB.prepare('DELETE FROM product_images WHERE id = ?').bind(r.id)));
+  }
+}
+
 // POST /api/admin/products/seed  -> one-click import of the current website product list
 const SEED = [
   ['Wall Care and Paint', 'ConFixed PuttyMax', 'Wall putty for a smooth, even base before painting.'],
@@ -1592,7 +1610,7 @@ function cleanHome(b) {
 async function handleSite({ env }) {
   const r = await env.DB.prepare("SELECT v FROM site_content WHERE k = 'home'").first();
   let content = null; try { content = r ? JSON.parse(r.v) : null; } catch (e) { /* ignore */ }
-  return json({ content }, 200, { 'Cache-Control': 'public, max-age=60' });
+  return json({ content, updatedAt: r ? r.updated_at : 0 }, 200, { 'Cache-Control': 'no-cache' });
 }
 // GET /api/admin/site
 async function adminSiteGet({ request, env }) {
@@ -1607,6 +1625,9 @@ async function adminSiteSave({ request, env }) {
   const b = await readJson(request, 40000);
   if (!b || typeof b.content !== 'object' || !b.content) return json({ error: 'Nothing to save.' }, 400);
   const c = cleanHome(b.content);
+  if (c.banner.imageId && !(await env.DB.prepare('SELECT id FROM product_images WHERE id = ?').bind(c.banner.imageId).first())) {
+    return json({ error: 'The banner photo is missing from the server. Upload the banner again, then save.' }, 400);
+  }
   await env.DB.prepare("INSERT INTO site_content (k, v, updated_at) VALUES ('home', ?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v, updated_at = excluded.updated_at")
     .bind(JSON.stringify(c), Date.now()).run();
   return json({ success: true, content: c });
