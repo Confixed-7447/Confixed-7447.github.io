@@ -145,6 +145,45 @@ video{width:100%;max-height:300px;background:#000;border-radius:8px;display:none
     var list = el('div', 'bulk'); list.id = 'scanList'; b3.appendChild(list);
     c.appendChild(b3);
 
+    // 3a. contractor payouts: log, claim, and a comparison chart (Contractor Cash panel)
+    c = panelB;
+    var cl = S.claims || { payouts: [], totals: { payouts: 0, claimed: 0, approved: 0 } }, ct = cl.totals;
+    var cb = el('div', 'box'); cb.appendChild(el('h2', '', 'Contractor payouts & claims'));
+    function chartBar(label, val, max, color) {
+      var w = el('div', ''); w.style.margin = '.5rem 0';
+      var top = el('div', ''); top.style.cssText = 'display:flex;justify-content:space-between;font-size:.9rem'; top.appendChild(el('span', '', label)); top.appendChild(el('b', '', inr(val))); w.appendChild(top);
+      var track = el('div', ''); track.style.cssText = 'height:14px;background:#e3eaea;border-radius:8px;overflow:hidden';
+      var fill = el('div', ''); fill.style.cssText = 'height:100%;background:' + color + ';width:' + (max > 0 ? Math.min(100, val / max * 100) : 0) + '%;transition:width .6s'; track.appendChild(fill); w.appendChild(track); return w;
+    }
+    var chartMax = Math.max(ct.payouts, 1);
+    cb.appendChild(chartBar('Total dealer payouts', ct.payouts, chartMax, '#8a6d00'));
+    cb.appendChild(chartBar('Claimed (pending + approved)', ct.claimed, chartMax, '#009999'));
+    cb.appendChild(chartBar('Approved by ConFixed', ct.approved, chartMax, '#25D366'));
+    var lfN = el('input'); lfN.placeholder = 'Contractor / applicator name'; var lfP = el('input'); lfP.placeholder = 'Phone (optional)'; lfP.type = 'tel';
+    var lfA = el('input'); lfA.placeholder = 'Amount paid (\u20B9)'; lfA.type = 'number'; lfA.min = 1; var lfPr = el('input'); lfPr.placeholder = 'Product / project (optional)'; var lfR = el('input'); lfR.placeholder = 'Reference / note (optional)';
+    var lfBtn = el('button', '', 'Log payout to contractor'); cb.appendChild(el('p', 'hint', 'Log each cash payment you make to a contractor, then claim it for company approval.'));
+    [lfN, lfP, lfA, lfPr, lfR].forEach(function (x) { cb.appendChild(x); }); cb.appendChild(lfBtn);
+    cb.appendChild(el('div', 'note', '')); cb.lastChild.id = 'lpNote';
+    var lfList = el('div'); cl.payouts.forEach(function (p) {
+      var rw = el('div', 'row'), d = el('div');
+      d.appendChild(el('b', '', inr(p.amount_inr) + ' \u00B7 ' + p.contractor_name + (p.product ? ' \u00B7 ' + p.product : '')));
+      d.appendChild(el('small', '', new Date(p.created_at).toLocaleDateString('en-IN') + (p.note ? ' \u00B7 ' + p.note : '')));
+      rw.appendChild(d);
+      if (!p.claim_id) { var cbtn = el('button', 'sm', 'Claim payout'); cbtn.onclick = async function () { cbtn.disabled = true; var r = await api('POST', '/api/rewards/claims', { payoutId: p.id }); if (r.status === 201) { toast('Claim submitted for approval'); await reload(); } else { note('lpNote', (r.data && r.data.error) || 'Could not submit the claim.', false); cbtn.disabled = false; } }; rw.appendChild(cbtn); }
+      else rw.appendChild(el('span', p.claim_status === 'approved' ? 'pos' : p.claim_status === 'rejected' ? 'neg' : 'hint', 'Claim: ' + p.claim_status));
+      lfList.appendChild(rw);
+    });
+    cb.appendChild(lfList); c.appendChild(cb);
+    lfBtn.onclick = async function () {
+      lfBtn.disabled = true;
+      try {
+        var r = await api('POST', '/api/rewards/payouts', { contractorName: lfN.value, phone: lfP.value, amountInr: Number(lfA.value), product: lfPr.value, note: lfR.value });
+        if (r.status === 201) { note('lpNote', 'Logged ' + inr(r.data.amountInr) + ' paid to ' + r.data.contractorName + '.', true); await reload(); }
+        else note('lpNote', (r.data && r.data.error) || 'Could not log the payout.', false);
+      } catch (e) { note('lpNote', 'Network error. Please try again.', false); }
+      lfBtn.disabled = false;
+    };
+
     // 3b. collapsible: cash prize payments and their settlement (Contractor Cash panel)
     c = panelB;
     var tx = el('details', 'box');
@@ -294,7 +333,7 @@ video{width:100%;max-height:300px;background:#000;border-radius:8px;display:none
     try {
       var r = await api('GET', '/api/rewards/summary');
       if (!r.ok) { showErr(r.data.error || 'Could not load your dashboard. Please refresh.'); return; }
-      S = r.data; var pr2 = await api('GET', '/api/rewards/my-payouts'); S.payouts = pr2.ok ? pr2.data.payouts : []; render();
+      S = r.data; var pr2 = await api('GET', '/api/rewards/my-payouts'); S.payouts = pr2.ok ? pr2.data.payouts : []; var cr2 = await api('GET', '/api/rewards/claims'); S.claims = cr2.ok ? cr2.data : null; render();
     } catch (e) { /* login redirect */ }
   }
 
@@ -311,8 +350,9 @@ video{width:100%;max-height:300px;background:#000;border-radius:8px;display:none
     try {
       var r = await api('GET', '/api/rewards/summary'); if (!r.ok) return;
       var pr = await api('GET', '/api/rewards/my-payouts'); var plist = pr.ok ? pr.data.payouts : [];
-      var key = r.data.balance + '|' + r.data.lifetime + '|' + (r.data.history || []).length + '|' + JSON.stringify(plist);
-      if (key !== lastKey && lastKey !== '') { S = r.data; S.payouts = plist; render(); }
+      var cr = await api('GET', '/api/rewards/claims'); var clist = cr.ok ? cr.data : null;
+      var key = r.data.balance + '|' + r.data.lifetime + '|' + (r.data.history || []).length + '|' + JSON.stringify(plist) + JSON.stringify(clist);
+      if (key !== lastKey && lastKey !== '') { S = r.data; S.payouts = plist; S.claims = clist; render(); }
       lastKey = key;
     } catch (e) {}
   }, 30000);
