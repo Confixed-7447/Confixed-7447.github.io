@@ -155,15 +155,12 @@ video{width:100%;max-height:300px;background:#000;border-radius:8px;display:none
     c = panelB;
     var cc = S.cashClaims || { accumulated: 0, pending: 0, approved: 0, claimed: 0, available: 0, minClaim: 100, claims: [] };
     var cw = el('div', 'box'); cw.appendChild(el('h2', '', 'Scanned cash & claims'));
-    var tot = Math.max(cc.accumulated, 1);
-    var track = el('div', 'meter'); track.style.margin = '2.2rem 14px 2.4rem';
-    function seg(leftPct, widthPct, color, z) { var f2 = el('div', 'fill'); f2.style.cssText = 'position:absolute;left:' + leftPct + '%;top:0;height:100%;width:' + Math.max(0, Math.min(100 - leftPct, widthPct)) + '%;background:' + color + ';border-radius:10px;z-index:' + z + ';transition:width .8s'; return f2; }
-    track.appendChild(seg(0, cc.accumulated > 0 ? 100 : 0, '#e8dcaa', 1));
-    track.appendChild(seg(0, cc.approved / tot * 100, '#25D366', 2));
-    track.appendChild(seg(cc.approved / tot * 100, cc.pending / tot * 100, '#009999', 3));
-    var lbl = el('div', 'mark on'); lbl.style.cssText = 'left:' + Math.min(100, (cc.claimed / tot * 100)) + '%;z-index:4'; lbl.appendChild(el('i', '', '\u20B9')); lbl.appendChild(el('span', '', 'claimed ' + fmt(cc.claimed))); track.appendChild(lbl);
-    cw.appendChild(track);
-    var lg = el('div', 'hint'); lg.innerHTML = '<span style="color:#8a6d00">\u25A0</span> Scanned total: <b>' + inr(cc.accumulated) + '</b> &nbsp; <span style="color:#009999">\u25A0</span> Claim waiting: <b>' + inr(cc.pending) + '</b> &nbsp; <span style="color:#25D366">\u25A0</span> Approved: <b>' + inr(cc.approved) + '</b> &nbsp; Available to claim: <b>' + inr(cc.available) + '</b>';
+    var big = el('div', ''); big.style.cssText = 'text-align:center;padding:.8rem 0 .6rem';
+    big.appendChild(el('div', '', 'Available to claim'));
+    var bigAmt = el('div', ''); bigAmt.style.cssText = 'font-size:2.6rem;font-weight:900;color:#1f2a44;line-height:1.1'; bigAmt.textContent = inr(cc.available); big.appendChild(bigAmt);
+    cw.appendChild(big);
+    var lg = el('div', ''); lg.style.cssText = 'font-size:.85rem;color:#555;display:flex;flex-wrap:wrap;gap:.4rem 1.2rem;justify-content:center;margin-bottom:.6rem';
+    [['Scanned total', cc.accumulated], ['Claim waiting', cc.pending], ['Approved', cc.approved]].forEach(function (x) { var s2 = el('span', '', x[0] + ': ' + inr(x[1])); lg.appendChild(s2); });
     cw.appendChild(lg);
     var ci = el('input'); ci.type = 'number'; ci.min = cc.minClaim; ci.max = cc.available; ci.step = 1; ci.placeholder = 'Amount to claim (min \u20B9' + fmt(cc.minClaim) + ')';
     var cbtn = el('button', '', 'Claim the money'); cw.appendChild(ci); cw.appendChild(cbtn);
@@ -214,9 +211,8 @@ video{width:100%;max-height:300px;background:#000;border-radius:8px;display:none
     b4.appendChild(el('p', 'hint', 'Ask the contractor for the secret prize code under the scratch label, check it, pay the cash, then confirm.'));
     var pin = el('input'); pin.placeholder = 'Secret prize code'; pin.autocapitalize = 'characters'; b4.appendChild(pin);
     var pcheck = el('button', 'dark', 'Check prize'); b4.appendChild(pcheck);
-    var pscan = el('button', '', 'Scan prize code with camera'); pscan.style.marginLeft = '.4rem'; b4.appendChild(pscan);
+    var pscan = el('button', '', 'Scan prize code with camera'); pscan.style.cssText = 'display:block;margin-top:1rem'; b4.appendChild(pscan);
     var pvideo = el('video'); pvideo.setAttribute('playsinline', ''); pvideo.muted = true; b4.appendChild(pvideo);
-    var pref = el('input'); pref.placeholder = 'Contractor / project reference (recommended)'; b4.appendChild(pref);
     var pStream = null;
     function stopPrizeCam() { window.__camOn = false; if (pStream) { pStream.getTracks().forEach(function (x) { x.stop(); }); pStream = null; } pvideo.style.display = 'none'; pscan.textContent = 'Scan prize code with camera'; }
     pscan.onclick = async function () {
@@ -326,8 +322,8 @@ video{width:100%;max-height:300px;background:#000;border-radius:8px;display:none
     pok.onclick = async function () {
       if (!pending) return; pok.disabled = true;
       try {
-        var r = await api('POST', '/api/rewards/prize', { code: pending, confirm: true, reference: pref.value });
-        if (r.ok && r.data.confirmed) { note('prizeNote', 'Recorded: ' + inr(r.data.amountInr) + ' paid to the contractor.', true); pin.value = ''; pref.value = ''; pconf.style.display = 'none'; await reload(); }
+        var r = await api('POST', '/api/rewards/prize', { code: pending, confirm: true });
+        if (r.ok && r.data.confirmed) { note('prizeNote', 'Recorded: ' + inr(r.data.amountInr) + ' paid to the contractor.', true); pin.value = ''; pconf.style.display = 'none'; await reload(); }
         else note('prizeNote', (r.data && r.data.error) || 'Could not record the payment.', false);
       } catch (e) { note('prizeNote', 'Network error. Please try again.', false); }
       pok.disabled = false;
