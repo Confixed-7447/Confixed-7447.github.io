@@ -6,7 +6,7 @@
 <link rel="apple-touch-icon" href="/1796315458319.png">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="robots" content="noindex, nofollow">
-<title>Loyalty &amp; Rewards | ConFixed (v14)</title>
+<title>Loyalty &amp; Rewards | ConFixed (v15)</title>
 <style>
 :root{--teal:#009999;--teal-d:#007777;--black:#111;--bg:#f4f8f8;--red:#c0392b;--line:#e3eaea;--gray:#555}
 *{box-sizing:border-box;margin:0;padding:0}
@@ -350,7 +350,8 @@ window.P = (function () {
     var totals = el('div'); v.appendChild(totals);
     var box = P.box(), list = el('div'); box.appendChild(list); v.appendChild(box);
     async function decide(x, action) {
-      var note = prompt((action === 'approve' ? 'Approve' : 'Reject') + ' this claim of ' + P.inr(x.amount_inr) + '?\nOptional note. Press Cancel to stop.', ''); if (note === null) return;
+      var note = prompt(action === 'approve' ? 'APPROVE claim of ' + P.inr(x.amount_inr) + ' for ' + x.shop_name + '?\nOptional note. Press Cancel to stop.' : 'REJECT claim of ' + P.inr(x.amount_inr) + ' for ' + x.shop_name + '?\nEnter the reason the dealer will see (required).', ''); if (note === null) return;
+      if (action === 'reject' && note.trim().length < 3) return P.say('A reason is required to reject a claim.', false);
       var r = await P.api('POST', '/api/admin/claim-payouts', { id: x.id, action: action, note: note });
       r.ok ? (P.say('Claim ' + (action === 'approve' ? 'approved' : 'rejected') + '.', true), load()) : P.say(r.data.error || 'Failed', false);
     }
@@ -366,7 +367,7 @@ window.P = (function () {
         i.appendChild(el('small', '', P.date(x.created_at) + ' \u00B7 ' + (x.shop_name || '') + ' (' + (x.name || '') + ', ' + x.dealer_id + ')' + (x.payout_note ? ' \u00B7 ' + x.payout_note : '')));
         var t2 = el('small'); t2.appendChild(tag(x.status === 'pending' ? 'Waiting' : x.status, x.status === 'approved' ? 'on' : x.status === 'rejected' ? 'red' : 'warn'));
         if (x.decided_at) t2.appendChild(tag(P.date(x.decided_at))); if (x.note) t2.appendChild(tag(x.note)); i.appendChild(t2); row.appendChild(i);
-        if (x.status === 'pending') { var a2 = el('div', 'acts'); a2.appendChild(btn('Approve', '', function () { decide(x, 'approve'); })); a2.appendChild(btn('Reject', 'bad', function () { decide(x, 'reject'); })); row.appendChild(a2); }
+        if (x.status === 'pending') { var a2 = el('div', 'acts'); a2.appendChild(btn('Approve claim', '', function () { decide(x, 'approve'); })); a2.appendChild(btn('Reject claim', 'bad', function () { decide(x, 'reject'); })); row.appendChild(a2); }
         list.appendChild(row);
       });
     }
@@ -386,6 +387,7 @@ window.P = (function () {
       body.innerHTML = '';
       if (k === 'payouts') payouts(body); else if (k === 'claims') claimsView(body); else if (k === 'receipts') window.renderReceipts(body); else expense(body);
     }
+    P.api('GET', '/api/admin/overview').then(function (r) { var n = r.data && r.data.payoutClaims ? r.data.payoutClaims.n : 0; if (n > 0) { var bd = el('span', 'tag warn', n + ' claim(s) waiting for approval'); nav.appendChild(bd); } });
     subs.forEach(function (s) { var b = el('button', 'b sm', s[1]); b.setAttribute('data-k', s[0]); b.onclick = function () { show(s[0]); }; nav.appendChild(b); });
     show(cur);
   }
