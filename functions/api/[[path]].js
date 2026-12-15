@@ -454,6 +454,7 @@ async function ensureRewards(env) {
     `CREATE TABLE IF NOT EXISTS app_meta (k TEXT PRIMARY KEY, v TEXT)`,
     `CREATE TABLE IF NOT EXISTS email_log (id INTEGER PRIMARY KEY AUTOINCREMENT, recipients TEXT NOT NULL, subject TEXT NOT NULL, status TEXT NOT NULL, detail TEXT, created_at INTEGER NOT NULL)`,
     `CREATE TABLE IF NOT EXISTS site_content (k TEXT PRIMARY KEY, v TEXT NOT NULL, updated_at INTEGER NOT NULL)`,
+    `CREATE TABLE IF NOT EXISTS payout_claims (id INTEGER PRIMARY KEY AUTOINCREMENT, payout_id INTEGER NOT NULL UNIQUE, dealer_id TEXT NOT NULL, amount_inr INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','rejected')), note TEXT, created_at INTEGER NOT NULL, decided_at INTEGER)`,
     `CREATE TABLE IF NOT EXISTS manual_payouts (id INTEGER PRIMARY KEY AUTOINCREMENT, dealer_id TEXT NOT NULL, contractor_name TEXT NOT NULL, phone TEXT, product TEXT, amount_inr INTEGER NOT NULL CHECK (amount_inr BETWEEN 10 AND 50000), note TEXT, created_at INTEGER NOT NULL)`,
     `CREATE INDEX IF NOT EXISTS idx_manual_dealer ON manual_payouts(dealer_id, created_at)`,
     `CREATE TABLE IF NOT EXISTS prizes (id INTEGER PRIMARY KEY AUTOINCREMENT, coupon_id INTEGER NOT NULL UNIQUE, code_hash TEXT NOT NULL UNIQUE, code_hint TEXT NOT NULL, amount_inr INTEGER NOT NULL CHECK (amount_inr BETWEEN 10 AND 500), status TEXT NOT NULL DEFAULT 'unused' CHECK (status IN ('unused','redeemed','void')), redeemed_by TEXT, redeemed_at INTEGER, claim_id TEXT, created_at INTEGER NOT NULL)`,
@@ -923,6 +924,57 @@ async function cashTotals(env, id) {
   const r = await env.DB.prepare("SELECT COUNT(*) AS count, COALESCE(SUM(amount_inr), 0) AS inr, COALESCE(SUM(CASE WHEN settlement <> 'pending' THEN amount_inr END), 0) AS settledInr FROM prizes WHERE redeemed_by = ? AND status = 'redeemed'").bind(id).first();
   return { count: r.count, inr: r.inr, settledInr: r.settledInr, pendingInr: r.inr - r.settledInr };
 }
+// ---------- Contractor payouts & claims ----------
+// POST /api/rewards/claims { payoutId } -> dealer submits one logged payout to the company for approval
+async function handleClaimCreate({ request, env }) {
+  const dealer = await authDealer(request, env);
+  if (!dealer) return json({ error: 'Please log in.' }, 401);
+  const b = (await readJson(request)) || {}, id = Number(b.payoutId);
+  if (!Number.isInteger(id)) return json({ error: 'Choose a payout to claim.' }, 400);
+  const p = await env.DB.prepare('SELECT id, amount_inr FROM manual_payouts WHERE id = ? AND dealer_id = ?').bind(id, dealer.dealer_id).first();
+  if (!p) return json({ error: 'Payout not found.' }, 404);
+  const r = await env.DB.prepare("INSERT OR IGNORE INTO payout_claims (payout_id, dealer_id, amount_inr, status, created_at) VALUES (?, ?, ?, 'pending', ?)")
+    .bind(id, dealer.dealer_id, p.amount_inr, Date.now()).run();
+  if (!r.meta.changes) return json({ error: 'This payout has already been claimed.' }, 409);
+  return json({ success: true }, 201);
+}
+// GET /api/rewards/claims -> the dealer's payouts with claim status, and the totals for the chart
+async function handleMyClaims({ request, env }) {
+  const dealer = await authDealer(request, env);
+  if (!dealer) return json({ error: 'Please log in.' }, 401);
+  const id = dealer.dealer_id;
+  const { results } = await env.DB.prepare(
+    `SELECT m.id, m.contractor_name, m.phone, m.product, m.amount_inr, m.note, m.created_at, c.id AS claim_id, c.status AS claim_status
+     FROM manual_payouts m LEFT JOIN payout_claims c ON c.payout_id = m.id WHERE m.dealer_id = ? ORDER BY m.id DESC LIMIT 200`).bind(id).all();
+  const t = await env.DB.prepare(
+    `SELECT COALESCE((SELECT SUM(amount_inr) FROM manual_payouts WHERE dealer_id = ?1), 0) AS payouts,
+            COALESCE((SELECT SUM(amount_inr) FROM payout_claims WHERE dealer_id = ?1 AND status IN ('pending','approved')), 0) AS claimed,
+            COALESCE((SELECT SUM(amount_inr) FROM payout_claims WHERE dealer_id = ?1 AND status = 'approved'), 0) AS approved`).bind(id).first();
+  return json({ payouts: results, totals: { payouts: t.payouts, claimed: t.claimed, approved: t.approved } });
+}
+// GET /api/admin/claim-payouts?status=pending|approved|rejected|all
+async function adminPayoutClaimList({ request, env }) {
+  if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
+  const st = new URL(request.url).searchParams.get('status') || 'pending';
+  const { results } = await env.DB.prepare(
+    `SELECT c.id, c.status, c.amount_inr, c.created_at, c.decided_at, c.note, m.contractor_name, m.phone, m.product, m.note AS payout_note,
+            d.dealer_id, d.name, d.shop_name
+     FROM payout_claims c JOIN manual_payouts m ON m.id = c.payout_id JOIN dealers d ON d.dealer_id = c.dealer_id
+     WHERE (?1 = 'all' OR c.status = ?1) ORDER BY c.id DESC LIMIT 300`).bind(st).all();
+  return json({ claims: results });
+}
+// POST /api/admin/claim-payouts { id, action: approve|reject, note }
+async function adminPayoutClaimAct({ request, env }) {
+  if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
+  const b = (await readJson(request)) || {}, id = Number(b.id);
+  const status = b.action === 'approve' ? 'approved' : b.action === 'reject' ? 'rejected' : null;
+  if (!Number.isInteger(id) || !status) return json({ error: 'action must be approve or reject.' }, 400);
+  const r = await env.DB.prepare("UPDATE payout_claims SET status = ?, note = ?, decided_at = ? WHERE id = ? AND status = 'pending'")
+    .bind(status, clean(b.note, 120) || null, Date.now(), id).run();
+  if (!r.meta.changes) return json({ error: 'Not found or already decided.' }, 409);
+  return json({ success: true, status });
+}
+
 // GET /api/rewards/payouts -> the dealer's own cash prize payouts and their settlement status
 async function handleMyPayouts({ request, env }) {
   const dealer = await authDealer(request, env);
@@ -1338,7 +1390,7 @@ async function adminClaimAct({ request, env }) {
   return json({ error: 'action must be fulfil or reject.' }, 400);
 }
 
-const REWARD_HANDLERS = new Set([handleMyPayouts, adminPrizePayouts, adminPrizeSettle, adminCashPayouts, handleManualPayout, adminPayouts, adminPayoutDealer, adminReceiptCreate, adminReceipts, adminReceipt, adminReceiptCancel, handlePrize, adminBatchAct, adminDealerProfile, adminSeoGet, adminSeoSave, adminSeoReset, handleSite, adminSiteGet, adminSiteSave, adminSiteReset, adminList, adminOverview, adminBatches, adminEmailSend, adminEmailLog, handleCatalog, handleImage, adminSeed, adminUploadImage, adminReport, handleClaim, adminClaimsList, adminClaimAct, handleScan, handleSummary, handleRedeem, adminProductsList, adminProductSave,
+const REWARD_HANDLERS = new Set([handleClaimCreate, handleMyClaims, adminPayoutClaimList, adminPayoutClaimAct, handleMyPayouts, adminPrizePayouts, adminPrizeSettle, adminCashPayouts, handleManualPayout, adminPayouts, adminPayoutDealer, adminReceiptCreate, adminReceipts, adminReceipt, adminReceiptCancel, handlePrize, adminBatchAct, adminDealerProfile, adminSeoGet, adminSeoSave, adminSeoReset, handleSite, adminSiteGet, adminSiteSave, adminSiteReset, adminList, adminOverview, adminBatches, adminEmailSend, adminEmailLog, handleCatalog, handleImage, adminSeed, adminUploadImage, adminReport, handleClaim, adminClaimsList, adminClaimAct, handleScan, handleSummary, handleRedeem, adminProductsList, adminProductSave,
   adminGenerate, adminRedemptionsList, adminRedemptionAct, adminMilestonesList, adminMilestoneSave]);
 
 // ---------- Landing page content (editable from the CMS module) ----------
@@ -1575,6 +1627,7 @@ async function handlePing({ env }) {
     manualPayouts: true,
     cashPayoutExport: true,
     cashOnlySettlement: true,
+    payoutClaims: true,
     dealerPayoutSettlement: true,
     expenseReport: true,
     noPointRedemption: true, // points can no longer be cashed out; milestone gifts remain
@@ -1599,6 +1652,10 @@ const ROUTES = {
   'POST /api/rewards/scan': handleScan,
   'POST /api/rewards/prize': handlePrize,
   'POST /api/rewards/payouts': handleManualPayout,
+  'POST /api/rewards/claims': handleClaimCreate,
+  'GET /api/rewards/claims': handleMyClaims,
+  'GET /api/admin/claim-payouts': adminPayoutClaimList,
+  'POST /api/admin/claim-payouts': adminPayoutClaimAct,
   'GET /api/admin/payouts': adminPayouts,
   'GET /api/rewards/my-payouts': handleMyPayouts,
   'GET /api/admin/prize-payouts': adminPrizePayouts,
