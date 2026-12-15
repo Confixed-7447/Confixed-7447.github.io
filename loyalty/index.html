@@ -6,7 +6,7 @@
 <link rel="apple-touch-icon" href="/1796315458319.png">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="robots" content="noindex, nofollow">
-<title>Loyalty &amp; Rewards | ConFixed (v11)</title>
+<title>Loyalty &amp; Rewards | ConFixed (v12)</title>
 <style>
 :root{--teal:#009999;--teal-d:#007777;--black:#111;--bg:#f4f8f8;--red:#c0392b;--line:#e3eaea;--gray:#555}
 *{box-sizing:border-box;margin:0;padding:0}
@@ -145,7 +145,7 @@ window.P = (function () {
     v.appendChild(P.cards([['Dealers', P.n(d.dealers.total)], ['Active dealers', P.n(d.dealers.active)], ['Waiting for approval', P.n(d.dealers.pending), d.dealers.pending > 0],
       ['Coupons issued', P.n(d.coupons.total)], ['Coupons used', P.n(d.coupons.used)], ['Scans today', P.n(d.today.scans)], ['Points issued today', P.n(d.today.pts)],
       ['Gift claims to deliver', P.n(d.pendingClaims), d.pendingClaims > 0]]));
-    var b = P.box('Go to'); [['Review dealers', '#dealers'], ['Coupons & batches', '#coupons'], ['Gift claims', '#milestones'], ['Payouts & receipts', '#receipts'], ['Reports', '#reports']].forEach(function (x) { var a = el('a', 'b', x[0]); a.href = x[1]; a.style.cssText = 'margin:0 .5rem .5rem 0'; b.appendChild(a); });
+    var b = P.box('Go to'); [['Review dealers', '#dealers'], ['Coupons & batches', '#coupons'], ['Financial management', '#finance'], ['Gift claims', '#milestones'], ['Payouts & receipts', '#receipts'], ['Reports', '#reports']].forEach(function (x) { var a = el('a', 'b', x[0]); a.href = x[1]; a.style.cssText = 'margin:0 .5rem .5rem 0'; b.appendChild(a); });
     v.appendChild(b);
   }
 
@@ -352,11 +352,29 @@ window.P = (function () {
     dBtn.onclick = function () { makePdf('dealer'); }; cBtn.onclick = function () { makePdf('consolidated'); };
   }
 
+  // ---------- Financial Management: one module (Payouts, Receipts, Expense reports) on one data source ----------
+  function finance(v) {
+    var subs = [['payouts', 'Payouts (review & settle)'], ['receipts', 'Receipts'], ['expense', 'Expense reports']];
+    var cur = sessionStorage.getItem('cf_fin_sub') || 'payouts';
+    var nav = el('div', 'tabs'); v.appendChild(nav);
+    var body = el('div'); v.appendChild(body);
+    v.appendChild(el('p', 'note', 'All three views read the same payout records. A payout marked "Paid in cash" or "Adjusted in bill" (directly, or through a receipt) appears in every view at once.'));
+    function show(k) {
+      cur = k; sessionStorage.setItem('cf_fin_sub', k);
+      Array.prototype.forEach.call(nav.children, function (b) { b.className = 'b sm' + (b.getAttribute('data-k') === k ? '' : ' ghost'); });
+      body.innerHTML = '';
+      if (k === 'payouts') payouts(body); else if (k === 'receipts') window.renderReceipts(body); else expense(body);
+    }
+    subs.forEach(function (s) { var b = el('button', 'b sm', s[1]); b.setAttribute('data-k', s[0]); b.onclick = function () { show(s[0]); }; nav.appendChild(b); });
+    show(cur);
+  }
+
   window.LOYALTY = { key: 'cf_loyalty', title: 'Loyalty & Rewards', verify: '/api/admin/overview', tabs: [
     { id: 'overview', label: 'Overview', render: overview }, { id: 'dealers', label: 'Dealers', render: dealers }, { id: 'coupons', label: 'Coupons', render: coupons },
-    { id: 'receipts', label: 'Payouts & Receipts', render: function (v) { window.renderReceipts(v); } }, { id: 'milestones', label: 'Milestones & Claims', render: milestones },
-    { id: 'payouts', label: 'Dealer Payouts', render: payouts },
-    { id: 'expense', label: 'Cash Expense Report', render: expense },
+     { id: 'milestones', label: 'Milestones & Claims', render: milestones },
+    
+    
+    { id: 'finance', label: 'Financial Management', render: finance },
     { id: 'reports', label: 'Reports', render: function (v) { window.renderReports(v); } }] };
 })();
 ;
