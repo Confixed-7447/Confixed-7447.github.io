@@ -6,7 +6,7 @@
 <link rel="apple-touch-icon" href="/1796315458319.png">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="robots" content="noindex, nofollow">
-<title>Loyalty &amp; Rewards | ConFixed (v9)</title>
+<title>Loyalty &amp; Rewards | ConFixed (v10)</title>
 <style>
 :root{--teal:#009999;--teal-d:#007777;--black:#111;--bg:#f4f8f8;--red:#c0392b;--line:#e3eaea;--gray:#555}
 *{box-sizing:border-box;margin:0;padding:0}
@@ -314,10 +314,67 @@ window.P = (function () {
     st.onchange = load; load();
   }
 
+  // ---------- Cash Prize Expense Report: only payouts marked "Paid in cash" ----------
+  function expense(v) {
+    var now = new Date(Date.now() + 330 * 60000), yr = el('select'), mo = el('select');
+    var months = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+    months.forEach(function (m, i) { var o = el('option', '', m); o.value = i + 1; mo.appendChild(o); });
+    for (var y = now.getUTCFullYear() + 1; y >= 2024; y--) { var oy = el('option', '', String(y)); oy.value = y; yr.appendChild(oy); }
+    mo.value = now.getUTCMonth() + 1; yr.value = now.getUTCFullYear();
+    var bar = el('div', 'bar'); bar.appendChild(field('Month', mo)); bar.appendChild(field('Year', yr)); v.appendChild(bar);
+    v.appendChild(el('p', 'note', 'Counts only payouts you marked "Paid in cash" in Dealer Payouts, in the month they were marked paid. Bill adjustments are excluded from cash expense.'));
+    var box = P.box('Generate PDF reports'), status = el('p', 'note', '');
+    var dBtn = el('button', 'b', 'Dealer-wise monthly PDF'), cBtn = el('button', 'b dark', 'Consolidated monthly PDF');
+    var dSel = sel([['ALL', 'Choose dealer for the dealer-wise report']]);
+    box.appendChild(field('Dealer (for the dealer-wise report)', dSel)); box.appendChild(dBtn); box.appendChild(el('span', '', ' ')); box.appendChild(cBtn); box.appendChild(status); v.appendChild(box);
+    P.api('GET', '/api/admin/dealers?status=all').then(function (r) { (r.data.dealers || []).forEach(function (d) { var o = el('option', '', d.shop_name + ' \u2013 ' + d.name + ' (' + d.dealer_id + ')'); o.value = d.dealer_id; dSel.appendChild(o); }); });
+    async function fetchPaid(dealerId) {
+      var m = mo.value + ''; var month = yr.value + '-' + (m.length < 2 ? '0' + m : m);
+      var r = await P.api('GET', '/api/admin/cash-payouts?month=' + month + '&basis=settled&settlement=cash&dealer=' + encodeURIComponent(dealerId));
+      if (!r.ok) throw new Error(r.data.error || 'Could not load the payments.');
+      return { month: month, rows: r.data.rows || [] };
+    }
+    async function makePdf(kind) {
+      var dealerId = dSel.value;
+      if (kind === 'dealer' && (!dealerId || dealerId === 'ALL')) return P.say('Choose one dealer for the dealer-wise report.', false);
+      status.textContent = 'Preparing the PDF\u2026';
+      try {
+        await P.loadScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js');
+        await P.loadScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js');
+        var got = await fetchPaid(kind === 'dealer' ? dealerId : 'ALL'), rows = got.rows, month = got.month;
+        var total = rows.reduce(function (s, x) { return s + x.amount_inr; }, 0);
+        var L = function (s) { return String(s == null ? '' : s).replace(/[^\x20-\x7E\u00A0-\u00FF]/g, '?'); };
+        var money = function (n) { return Number(n).toLocaleString('en-IN'); };
+        var doc = new window.jspdf.jsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4' });
+        var head = { fillColor: [0, 153, 153] };
+        var title = kind === 'dealer' ? 'Dealer-wise Cash Prize Expense - ' + (rows[0] ? L(rows[0].shop_name + ' (' + rows[0].dealer_id + ')') : L(dealerId)) : 'Consolidated Cash Prize Expense - all dealers';
+        doc.setFontSize(15); doc.text(L(title), 40, 40);
+        doc.setFontSize(10); doc.text('Period: ' + month + '  (payouts marked "Paid in cash" in this month)', 40, 58);
+        doc.setFontSize(8); doc.setTextColor(100); doc.text('Generated ' + new Date().toLocaleString('en-IN') + ' \u00B7 amounts in Rs.', 40, 72); doc.setTextColor(0);
+        doc.autoTable({ startY: 84, head: [['Paid payouts', 'Total paid (Rs.)']], body: [[rows.length, money(total)]], headStyles: head, styles: { fontSize: 10 }, margin: { left: 40, right: 40 }, tableWidth: 300 });
+        var y = doc.lastAutoTable.finalY + 16;
+        if (kind === 'consolidated') {
+          var per = {}; rows.forEach(function (x) { var k = x.dealer_id; per[k] = per[k] || { name: x.name, shop: x.shop_name, n: 0, inr: 0 }; per[k].n++; per[k].inr += x.amount_inr; });
+          doc.autoTable({ startY: y, head: [['Dealer ID', 'Dealer', 'Shop', 'Payouts', 'Paid (Rs.)']], headStyles: head, styles: { fontSize: 9 }, margin: { left: 40, right: 40 },
+            body: Object.keys(per).sort().map(function (k) { return [k, L(per[k].name), L(per[k].shop), per[k].n, money(per[k].inr)]; }) });
+          y = doc.lastAutoTable.finalY + 16;
+        }
+        doc.autoTable({ startY: y, head: [['Paid on', 'Dealer ID', 'Dealer', 'Shop', 'Contractor / reference', 'Product', 'Batch', 'Amount (Rs.)', 'Note']], headStyles: head, styles: { fontSize: 8 }, margin: { left: 40, right: 40 },
+          body: rows.map(function (x) { return [new Date(x.settled_at || x.redeemed_at).toLocaleDateString('en-IN'), x.dealer_id, L(x.name), L(x.shop_name), L(x.contractor_ref || ''), L(x.product), L(x.batch), money(x.amount_inr), L(x.settle_note || '')]; }) });
+        var pages = doc.getNumberOfPages(); for (var i = 1; i <= pages; i++) { doc.setPage(i); doc.setFontSize(8); doc.text('ConFixed Buildochem \u00B7 page ' + i + ' of ' + pages, 40, doc.internal.pageSize.getHeight() - 20); }
+        var fname = (kind === 'dealer' ? 'cash-expense-dealer-' + dealerId : 'cash-expense-consolidated') + '-' + month + '.pdf';
+        doc.save(fname);
+        status.textContent = 'Downloaded ' + fname + ' (' + rows.length + ' paid payout(s), Rs. ' + money(total) + ').';
+      } catch (e) { status.textContent = e.message; }
+    }
+    dBtn.onclick = function () { makePdf('dealer'); }; cBtn.onclick = function () { makePdf('consolidated'); };
+  }
+
   window.LOYALTY = { key: 'cf_loyalty', title: 'Loyalty & Rewards', verify: '/api/admin/overview', tabs: [
     { id: 'overview', label: 'Overview', render: overview }, { id: 'dealers', label: 'Dealers', render: dealers }, { id: 'coupons', label: 'Coupons', render: coupons },
     { id: 'redemptions', label: 'Redemptions', render: redemptions }, { id: 'receipts', label: 'Payouts & Receipts', render: function (v) { window.renderReceipts(v); } }, { id: 'milestones', label: 'Milestones & Claims', render: milestones },
     { id: 'payouts', label: 'Dealer Payouts', render: payouts },
+    { id: 'expense', label: 'Cash Expense Report', render: expense },
     { id: 'reports', label: 'Reports', render: function (v) { window.renderReports(v); } }] };
 })();
 ;
