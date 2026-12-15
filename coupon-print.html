@@ -45,7 +45,8 @@ table.t{width:100%;border-collapse:collapse;font-size:.9rem}table.t td,table.t t
 .c-pts{flex:1;padding:1.2mm 1.5mm;display:flex;flex-direction:column;align-items:center;justify-content:space-between}
 .c-h2{font-size:2mm;font-weight:800;letter-spacing:.2mm;color:#007777}
 .c-qr{width:15mm;height:15mm;display:block}
-.c-bc{width:25mm;height:5.2mm;display:block}
+.c-tok{font:700 2.1mm/1 'Courier New',monospace;letter-spacing:.2mm;text-align:center;margin-top:.5mm}
+.c-pcode{font:800 2.6mm/1 'Courier New',monospace;letter-spacing:.25mm;color:#111}
 .c-pv{color:#007777;line-height:1}.c-pv b{font-size:3.4mm;font-weight:900}.c-pv small{font-size:2mm;font-weight:800;margin-left:.4mm}
 .c-scr{position:absolute;left:0;top:0;width:100%;height:100%;border-radius:1mm;touch-action:none;cursor:crosshair}
 .c-wm{position:absolute;left:0;top:0;right:0;bottom:0;display:none;align-items:center;justify-content:center;font-size:5mm;font-weight:800;color:rgba(200,0,0,.2);transform:rotate(-14deg);pointer-events:none;text-align:center}
@@ -104,13 +105,13 @@ table.t{width:100%;border-collapse:collapse;font-size:.9rem}table.t td,table.t t
         <div class="c-h">Applicator / Contractor Cash Prize</div>
         <div class="c-amt"><span>&#8377;</span><b data-f="prize"></b></div>            <!-- visible prize amount -->
         <div class="c-code"><div class="c-code-lbl">Scratch &middot; show to dealer for cash</div>
-          <div class="c-scratch" data-f="scratch"><canvas class="c-pbar" data-f="pbar"></canvas></div></div>   <!-- prize BARCODE (the number itself is not printed) -->
+          <div class="c-scratch" data-f="scratch"><canvas class="c-pbar" data-f="pbar"></canvas></div></div>   <!-- secret prize code as text, under the scratch label -->
         <div class="c-prod" data-f="product"></div>                                       <!-- product name -->
       </div>
       <div class="c-pts">                                                               <!-- SECTION 2: dealer points -->
         <div class="c-h2">DEALER POINTS</div>
         <canvas class="c-qr" data-f="qr"></canvas>                                      <!-- QR code that credits the dealer -->
-        <canvas class="c-bc" data-f="bc"></canvas>                                      <!-- Code 128 barcode of the dealer code: fast bulk scanning -->
+        <div class="c-tok" data-f="token"></div>                                           <!-- dealer code as text, directly under the QR -->
         <div class="c-pv"><b data-f="points"></b><small>POINTS</small></div>           <!-- point value -->
       </div>
     </div>
@@ -218,7 +219,7 @@ table.t{width:100%;border-collapse:collapse;font-size:.9rem}table.t td,table.t t
     f('serial').textContent = it.serial; f('points').textContent = it.points; f('product').textContent = it.product; f('product').textContent = it.product;
     var logo = f('logo'); logo.onerror = function () { var t = document.createElement('span'); t.textContent = 'ConFixed'; logo.replaceWith(t); }; logo.src = LOGO;
     drawQr(f('qr'), it.qrUrl);
-    window.JsBarcode(f('bc'), it.token.replace(/-/g, ''), { format: 'CODE128', width: 1.3, height: 40, displayValue: false, margin: 0 });
+    f('token').textContent = it.token;
     if (it.prize > 0) { f('prize').textContent = it.prize; window.JsBarcode(f('pbar'), it.prizeCode.replace(/-/g, ''), { format: 'CODE128', width: 4, height: 60, displayValue: false, margin: 0 }); if (withCover) addCover(f('scratch')); }
     else { c.querySelector('.c-cash').className = 'c-cash none'; }
     if (sample) c.classList.add('sample');

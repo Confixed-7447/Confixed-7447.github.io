@@ -131,6 +131,26 @@ video{width:100%;max-height:300px;background:#000;border-radius:8px;display:none
     b4.appendChild(el('p', 'hint', 'Ask the contractor for the secret prize code under the scratch label, check it, pay the cash, then confirm.'));
     var pin = el('input'); pin.placeholder = 'Secret prize code'; pin.autocapitalize = 'characters'; b4.appendChild(pin);
     var pcheck = el('button', 'dark', 'Check prize'); b4.appendChild(pcheck);
+    var pscan = el('button', '', 'Scan prize code with camera'); pscan.style.marginLeft = '.4rem'; b4.appendChild(pscan);
+    var pvideo = el('video'); pvideo.setAttribute('playsinline', ''); pvideo.muted = true; b4.appendChild(pvideo);
+    var pStream = null;
+    function stopPrizeCam() { if (pStream) { pStream.getTracks().forEach(function (x) { x.stop(); }); pStream = null; } pvideo.style.display = 'none'; pscan.textContent = 'Scan prize code with camera'; }
+    pscan.onclick = async function () {
+      if (pStream) return stopPrizeCam();
+      if (!('BarcodeDetector' in window) || !navigator.mediaDevices) { note('prizeNote', 'Camera scanning is not supported in this browser. Type the code instead.', false); return; }
+      try {
+        pStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+        pvideo.srcObject = pStream; pvideo.style.display = 'block'; await pvideo.play(); pscan.textContent = 'Stop camera';
+        var fm = await BarcodeDetector.getSupportedFormats(), want = ['qr_code', 'code_128'].filter(function (x) { return fm.indexOf(x) >= 0; });
+        var det = new BarcodeDetector({ formats: want.length ? want : undefined });
+        (async function loop() {
+          while (pStream) {
+            try { var f2 = await det.detect(pvideo); if (f2.length) { var v2 = String(f2[0].rawValue).toUpperCase().replace(/[^A-Z0-9]/g, ''); pin.value = v2.length === 8 ? v2.slice(0, 4) + '-' + v2.slice(4) : v2; stopPrizeCam(); pcheck.click(); return; } } catch (e) {}
+            await new Promise(function (r) { setTimeout(r, 300); });
+          }
+        })();
+      } catch (e) { stopPrizeCam(); note('prizeNote', 'Could not open the camera. Allow camera access or type the code.', false); }
+    };
     var pconf = el('div', 'box'); pconf.style.display = 'none'; pconf.style.marginTop = '.8rem'; pconf.style.boxShadow = 'none'; pconf.style.border = '2px solid var(--teal)';
     var pamt = el('div', 'big'); var ptext = el('p', 'hint'); var pok = el('button', '', 'Confirm: I paid the cash'); var pno = el('button', 'dark', 'Cancel'); pno.style.marginLeft = '.4rem';
     pconf.appendChild(pamt); pconf.appendChild(ptext); pconf.appendChild(pok); pconf.appendChild(pno); b4.appendChild(pconf);
