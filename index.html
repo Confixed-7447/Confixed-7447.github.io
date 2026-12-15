@@ -101,7 +101,13 @@ h1,h2,h3{line-height:1.25;margin-bottom:.75rem}
 .hero-media{position:relative;width:100%;aspect-ratio:16 / 9;height:auto;overflow:hidden;background:#1c2828}
 .hero-media img{display:block;width:100%;height:auto;object-fit:cover;object-position:center}
 .hero-media::after{content:"";position:absolute;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,var(--overlay,0.25))}
-.hero-text{display:flex;flex-direction:column;align-items:center;text-align:center;padding:3.5rem 1.5rem 4rem;background:linear-gradient(135deg,#2f6f72,#3f8f91 60%,#56b3b3)}
+/* previous dark tone, now with a slow animated sheen */
+.hero-text{display:flex;flex-direction:column;align-items:center;text-align:center;padding:3.5rem 1.5rem 4rem;background:linear-gradient(135deg,#111,#1c2828 60%,#007777);background-size:200% 200%;animation:heroSheen 14s ease-in-out infinite alternate}
+@keyframes heroSheen{0%{background-position:0% 50%}100%{background-position:100% 50%}}
+.hero-text>*{animation:heroRise .9s cubic-bezier(.22,.61,.36,1) both}
+.hero-text>*:nth-child(2){animation-delay:.12s}.hero-text>*:nth-child(3){animation-delay:.24s}.hero-text>*:nth-child(4){animation-delay:.36s}
+@keyframes heroRise{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){.hero-text,.hero-text>*{animation:none}}
 .hero-text .badge{display:inline-block;background:#009999;color:#fff;padding:.3rem .9rem;font-size:.85rem;font-weight:700;letter-spacing:1.5px;border-radius:6px;margin-bottom:1rem;text-transform:uppercase}
 .hero-text h1{font-size:2.2rem;line-height:1.25;margin:0 0 1rem;color:#fff}
 .hero-text p{max-width:700px;margin:0 auto 2rem;font-size:1.05rem;line-height:1.6;color:#e2e8e8}
