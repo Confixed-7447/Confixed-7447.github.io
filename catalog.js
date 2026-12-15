@@ -14,7 +14,10 @@ window.addEventListener('load', function () {
         var cat = p.category || 'Other';
         if (c !== 'All' && cat !== c) return;
         var card = el('div', 'card');
-        if (p.image) { var im = el('img', 'pimg'); im.src = p.image; im.alt = p.name; im.loading = 'lazy'; card.appendChild(im); }
+        var frame = el('div', 'pimg-wrap');
+        if (p.image) { var im = el('img', 'pimg'); im.src = p.image; im.alt = p.name; im.loading = 'lazy'; im.decoding = 'async'; frame.appendChild(im); }
+        else frame.appendChild(el('span', 'ph', 'ConFixed'));
+        card.appendChild(frame);
         card.appendChild(el('span', 'tag', cat));
         card.appendChild(el('h3', '', p.name));
         if (p.description) card.appendChild(el('p', 'pdesc', p.description));

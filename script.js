@@ -29,7 +29,7 @@ document.addEventListener("DOMContentLoaded",function(){
       gEl.innerHTML="";
       P.forEach(function(p){
         if(c!=="All"&&p[0]!==c)return;
-        var d=document.createElement("div");d.className="card";
+        var d=document.createElement("div");d.className="card";var pw=document.createElement("div");pw.className="pimg-wrap";var pt=document.createElement("span");pt.className="ph";pt.textContent="ConFixed";pw.appendChild(pt);d.appendChild(pw);
         var t=document.createElement("span");t.className="tag";t.textContent=p[0];
         var h=document.createElement("h3");h.textContent=p[1];
         var s=document.createElement("p");s.textContent=p[2];
