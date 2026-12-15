@@ -167,7 +167,7 @@ nav{gap:1rem}nav a{font-size:.9rem}
     title('whyTitle', c.whyTitle); cards('whyGrid', 'whySection', c.why, false);
     var t = c.cta || {}; txt('ctaTitle', t.title); txt('ctaText', t.text); btn('ctaBtn', t.btnText, t.btnLink);
   }
-  fetch('/api/site').then(function (r) { return r.ok ? r.json() : null; }).then(function (d) { if (d && d.content) apply(d.content); }).catch(function () {});
+  fetch('/api/site', { cache: 'no-cache' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (d) { if (d && d.content) apply(d.content); }).catch(function () {});
 })();
 </script>
 </body>
