@@ -96,6 +96,21 @@ h1,h2,h3{line-height:1.25;margin-bottom:.75rem}
 .btn,.btn.wa,.btn.dark{border-radius:12px;transition:transform .25s ease,background-color .25s ease,box-shadow .25s ease;transform-origin:center}
 .btn:hover,.btn.wa:hover,.btn.dark:hover{transform:scale(1.05);box-shadow:0 8px 18px rgba(0,0,0,.18)}
 .btn:active{transform:scale(.98)}
+/* ===== Hero: full-bleed photo, gradient overlay, fade-in content ===== */
+.hero-wrap{position:relative;min-height:min(92vh,820px);display:flex;align-items:center;justify-content:center;overflow:hidden;background:linear-gradient(135deg,#111,#1c2828 60%,#007777);color:#fff}
+.hero-wrap .banner{position:absolute;inset:0;margin:0;max-width:none;background:transparent;line-height:0;z-index:0}
+.hero-wrap .banner img{width:100%;height:100%;max-width:none;object-fit:cover;object-position:center;display:block}
+.hero-overlay{position:absolute;inset:0;z-index:1;background:linear-gradient(180deg,rgba(8,12,14,.62) 0%,rgba(8,12,14,.42) 45%,rgba(8,12,14,.78) 100%)}
+.hero-wrap .hero{position:relative;z-index:2;background:none;padding:5rem 1.5rem;width:100%;text-shadow:0 2px 14px rgba(0,0,0,.45)}
+.hero-wrap .hero p{color:#f2f6f6;margin-bottom:2rem}
+.hero-wrap .hero h2,.hero-wrap .hero h1{margin-bottom:1rem}
+.hero-wrap .hero>*{animation:heroFadeIn .9s cubic-bezier(.22,.61,.36,1) both}
+.hero-wrap .hero>*:nth-child(1){animation-delay:.1s}
+.hero-wrap .hero>*:nth-child(2){animation-delay:.25s}
+.hero-wrap .hero>*:nth-child(3){animation-delay:.4s}
+.hero-wrap .hero>*:nth-child(4),.hero-wrap .hero>*:nth-child(5){animation-delay:.55s}
+@keyframes heroFadeIn{from{opacity:0;transform:translateY(24px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){.hero-wrap .hero>*{animation:none}}
 </style>
 </head>
 <body>
@@ -117,14 +132,17 @@ h1,h2,h3{line-height:1.25;margin-bottom:.75rem}
   </nav>
 </header>
 <div class="announce" id="announce" style="display:none"></div>
-<div class="banner" id="banner"><img id="bannerImg" src="file_00000000539881f886a1dc386d8bd497.png" alt="ConFixed banner" onerror="document.getElementById('banner').style.display='none'"></div>
-<div class="hero">
+<section class="hero-wrap" id="home">
+  <div class="banner" id="banner"><img id="bannerImg" src="file_00000000539881f886a1dc386d8bd497.png" alt="ConFixed banner" onerror="document.getElementById('banner').style.display='none'"></div>
+  <div class="hero-overlay"></div>
+  <div class="hero">
   <div class="badge" id="heroBadge">Build Stronger • Finish Better</div>
   <h1 id="heroTitle">Construction Chemicals You Can Trust</h1>
   <p id="heroText">ConFixed, managed by ConFixed Buildochem, offers high-quality construction chemicals for the diverse needs of the building and construction industry.</p>
   <a id="heroBtn1" href="products.html" class="btn">Explore Products</a>
   <a id="heroBtn2" href="https://wa.me/918001513568" target="_blank" rel="noopener" class="btn wa">Chat on WhatsApp</a>
 </div>
+</section>
 <div class="wrap" id="solSection">
   <h2 class="title" id="solTitle">Our <span>Solutions</span></h2>
   <div class="grid" id="solGrid"><div class="card"><div class="icon">🧱</div><h3>Wall Care and Paint</h3><p>Putty and cement paint for smooth, durable wall finishes.</p></div><div class="card"><div class="icon">🔲</div><h3>Tile &amp; Stone Fixing</h3><p>Adhesives and grouts for strong, long-lasting installations.</p></div><div class="card"><div class="icon">💧</div><h3>Waterproofing</h3><p>Protection for roofs, walls and damp-prone areas.</p></div><div class="card"><div class="icon">✨</div><h3>Tile and Stone Care</h3><p>Cleaning and care products that keep surfaces looking new.</p></div><div class="card"><div class="icon">🛠️</div><h3>Tools and Accessories</h3><p>Trowels, spacers, leveling clips and more for clean workmanship.</p></div></div>
