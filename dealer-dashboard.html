@@ -97,6 +97,18 @@
     <details class="alt"><summary>Using a barcode scanner device?</summary>
       <form id="pzForm"><input id="pzCode" placeholder="Scan here" autocapitalize="characters" autocomplete="off"><button class="btn dark" type="submit">Add</button></form>
     </details>
+    <form class="box" id="mpForm" style="margin:1rem 0;box-shadow:none;border:1px solid #d7e4e4">
+      <h3>Record a scratch cash payout</h3>
+      <p class="hint">For a payout made without scanning the prize: enter the contractor&rsquo;s details and the amount you paid.</p>
+      <label for="mpName">Contractor / applicator name</label><input id="mpName" required>
+      <label for="mpPhone">Phone (optional)</label><input id="mpPhone" type="tel">
+      <label for="mpAmt">Amount paid (&#8377;, 10 to 500 per prize)</label><input id="mpAmt" type="number" min="10" max="50000" step="1" required>
+      <label for="mpProd">Product / coupon (optional)</label><input id="mpProd">
+      <label for="mpRef">Reference or note (optional)</label><input id="mpRef">
+      <button class="btn" id="mpBtn" type="submit">Record payout</button>
+      <div class="note" id="mpNote"></div>
+      <div id="mpList" style="margin-top:.6rem"></div>
+    </form>
     <div class="mini"><div><b id="cashTotal">&#8377;0</b><span>Cash you paid</span></div><div><b id="cashSettled">&#8377;0</b><span>Settled by ConFixed</span></div><div><b id="cashPending">&#8377;0</b><span>Waiting for settlement</span></div></div>
     <div id="rcptList"></div>
     <div id="cashList"></div>
@@ -117,6 +129,6 @@
 </footer>
 <script src="script.js"></script>
 <script src="dealer.js"></script>
-<script src="rewards.js?v=6"></script>
+<script src="rewards.js?v=7"></script>
 </body>
 </html>
