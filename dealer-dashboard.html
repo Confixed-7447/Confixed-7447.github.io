@@ -39,6 +39,14 @@ video{width:100%;max-height:300px;background:#000;border-radius:8px;display:none
 .toast{position:fixed;left:50%;bottom:1.2rem;transform:translateX(-50%);background:var(--black);color:#fff;padding:.7rem 1.2rem;border-radius:30px;font-weight:700;display:none;z-index:9}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:1rem}@media(max-width:700px){.grid2{grid-template-columns:1fr}}
 .loading{text-align:center;color:var(--gray);padding:2rem}
+.tabs{display:flex;gap:.5rem;margin:0 0 1rem;flex-wrap:wrap}
+.tab{flex:1;min-width:180px;padding:.85rem 1rem;border-radius:10px;border:2px solid transparent;font-size:1rem;cursor:pointer;background:#e3eaea;color:#333}
+.tab-points.on{background:#009999;color:#fff;border-color:#007777}
+.tab-cash.on{background:#8a6d00;color:#fff;border-color:#5c4700}
+.panel-points{border-top:6px solid #009999;padding-top:.2rem}
+.panel-cash{border-top:6px solid #b8860b;background:#fffdf5;padding:.6rem;border-radius:12px}
+.panel-cash .box{border-top-color:#b8860b}
+.panel-cash .box h2{color:#5c4700}
 </style>
 </head>
 <body>
@@ -75,7 +83,18 @@ video{width:100%;max-height:300px;background:#000;border-radius:8px;display:none
 
   // ---------- build the page from the summary ----------
   function render() {
-    var c = $('content'); c.innerHTML = ''; c.className = '';
+    var host = $('content'); host.innerHTML = ''; host.className = '';
+    var tabBar = el('div', 'tabs');
+    var tabA = el('button', 'tab tab-points', 'Dealer Points & Coupons');
+    var tabB = el('button', 'tab tab-cash', 'Contractor Cash Transactions');
+    tabBar.appendChild(tabA); tabBar.appendChild(tabB); host.appendChild(tabBar);
+    var panelA = el('div', 'panel panel-points'), panelB = el('div', 'panel panel-cash');
+    host.appendChild(panelA); host.appendChild(panelB);
+    var active = sessionStorage.getItem('cf_dash_tab') === 'cash' ? 'cash' : 'points';
+    function showTab(k) { active = k; sessionStorage.setItem('cf_dash_tab', k); panelA.style.display = k === 'points' ? 'block' : 'none'; panelB.style.display = k === 'cash' ? 'block' : 'none'; tabA.className = 'tab tab-points' + (k === 'points' ? ' on' : ''); tabB.className = 'tab tab-cash' + (k === 'cash' ? ' on' : ''); }
+    tabA.onclick = function () { showTab('points'); }; tabB.onclick = function () { showTab('cash'); };
+    showTab(active);
+    var c = panelA;
     var d = S.dealer || {};
     $('welcome').textContent = (d.name || '') + ' \u00B7 ' + (d.shopName || '') + ' \u00B7 ' + (d.dealerId || '');
 
@@ -126,7 +145,8 @@ video{width:100%;max-height:300px;background:#000;border-radius:8px;display:none
     var list = el('div', 'bulk'); list.id = 'scanList'; b3.appendChild(list);
     c.appendChild(b3);
 
-    // 3b. collapsible: cash prize payments and their settlement
+    // 3b. collapsible: cash prize payments and their settlement (Contractor Cash panel)
+    c = panelB;
     var tx = el('details', 'box');
     var txs = el('summary', '', 'Cash Prize Payments Transactions'); txs.style.cssText = 'font-weight:800;font-size:1.05rem;cursor:pointer'; tx.appendChild(txs);
     var txList = S.payouts || [], pendingN = txList.filter(function (p) { return p.settlement === 'pending'; }).length;
@@ -143,7 +163,8 @@ video{width:100%;max-height:300px;background:#000;border-radius:8px;display:none
     });
     c.appendChild(tx);
 
-    // 4. contractor cash prizes
+    // 4. contractor cash prizes (Contractor Cash panel)
+    c = panelB;
     var b4 = el('div', 'box'); b4.appendChild(el('h2', '', 'Pay a contractor\u2019s cash prize'));
     b4.appendChild(el('p', 'hint', 'Ask the contractor for the secret prize code under the scratch label, check it, pay the cash, then confirm.'));
     var pin = el('input'); pin.placeholder = 'Secret prize code'; pin.autocapitalize = 'characters'; b4.appendChild(pin);
@@ -179,7 +200,8 @@ video{width:100%;max-height:300px;background:#000;border-radius:8px;display:none
 
 
 
-    // 6. recent activity
+    // 6. recent activity (Points panel)
+    c = panelA;
     var b6 = el('div', 'box'); b6.appendChild(el('h2', '', 'Recent points activity'));
     if (!(S.history || []).length) b6.appendChild(el('p', 'hint', 'No activity yet. Scan your first coupon.'));
     (S.history || []).forEach(function (x) {
