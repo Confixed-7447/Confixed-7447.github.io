@@ -840,8 +840,8 @@ async function adminPayouts({ request, env }) {
   if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
   const { results } = await env.DB.prepare(
     `SELECT d.dealer_id, d.name, d.shop_name, d.phone, COUNT(z.id) AS n, COALESCE(SUM(z.amount_inr), 0) AS paid,
-            COALESCE(SUM(CASE WHEN z.settlement_id IS NULL THEN z.amount_inr END), 0) AS pending,
-            COALESCE(SUM(CASE WHEN z.settlement_id IS NULL THEN 1 END), 0) AS pending_n, MAX(z.redeemed_at) AS last_paid
+            COALESCE(SUM(CASE WHEN z.settlement = 'pending' THEN z.amount_inr END), 0) AS pending,
+            COALESCE(SUM(CASE WHEN z.settlement = 'pending' THEN 1 END), 0) AS pending_n, MAX(z.redeemed_at) AS last_paid
      FROM dealers d JOIN prizes z ON z.redeemed_by = d.dealer_id AND z.status = 'redeemed'
      GROUP BY d.dealer_id ORDER BY pending DESC, last_paid DESC`).all();
   return json({ dealers: results });
@@ -852,7 +852,7 @@ async function adminPayoutDealer({ request, env }) {
   const id = clean(new URL(request.url).searchParams.get('dealer') || '', 20).toUpperCase();
   const d = await env.DB.prepare('SELECT dealer_id, name, phone, shop_name, address FROM dealers WHERE dealer_id = ?').bind(id).first();
   if (!d) return json({ error: 'Dealer not found.' }, 404);
-  const { results } = await env.DB.prepare(prizeLines + " WHERE z.redeemed_by = ? AND z.status = 'redeemed' AND z.settlement_id IS NULL ORDER BY z.redeemed_at").bind(id).all();
+  const { results } = await env.DB.prepare(prizeLines + " WHERE z.redeemed_by = ? AND z.status = 'redeemed' AND z.settlement = 'pending' ORDER BY z.redeemed_at").bind(id).all();
   return json({ dealer: d, lines: results, total: results.reduce((t, x) => t + x.amount_inr, 0) });
 }
 async function receiptData(env, id) {
@@ -876,7 +876,7 @@ async function adminReceiptCreate({ request, env }) {
     const id = `RC-${year}-${String(n0 + k).padStart(4, '0')}`;
     try {
       const r = await env.DB.batch([
-        env.DB.prepare("UPDATE prizes SET settlement_id = ?1 WHERE redeemed_by = ?2 AND status = 'redeemed' AND settlement_id IS NULL AND redeemed_at <= ?3").bind(id, dealerId, now),
+        env.DB.prepare("UPDATE prizes SET settlement_id = ?1, settlement = ?4, settled_at = ?5 WHERE redeemed_by = ?2 AND status = 'redeemed' AND settlement = 'pending' AND settlement = 'pending' AND redeemed_at <= ?3").bind(id, dealerId, now, method === 'bill_adjustment' ? 'bill' : 'cash', now),
         env.DB.prepare("INSERT INTO settlements (id, dealer_id, total_inr, prize_count, method, note, status, created_at) SELECT ?1, ?2, SUM(amount_inr), COUNT(*), ?3, ?4, 'active', ?5 FROM prizes WHERE settlement_id = ?1 HAVING COUNT(*) > 0").bind(id, dealerId, method, note, now),
       ]);
       if (!r[0].meta.changes) return json({ error: 'This dealer has no unsettled cash prizes.' }, 409);
@@ -904,14 +904,14 @@ async function adminReceiptCancel({ request, env }) {
   if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
   const id = clean(((await readJson(request)) || {}).id, 20).toUpperCase();
   const r = await env.DB.batch([
-    env.DB.prepare("UPDATE prizes SET settlement_id = NULL WHERE settlement_id = ?1 AND EXISTS (SELECT 1 FROM settlements WHERE id = ?1 AND status = 'active')").bind(id),
+    env.DB.prepare("UPDATE prizes SET settlement_id = NULL, settlement = 'pending', settled_at = NULL WHERE settlement_id = ?1 AND EXISTS (SELECT 1 FROM settlements WHERE id = ?1 AND status = 'active')").bind(id),
     env.DB.prepare("UPDATE settlements SET status = 'cancelled' WHERE id = ? AND status = 'active'").bind(id),
   ]);
   return r[1].meta.changes ? json({ success: true, id }) : json({ error: 'Receipt not found or already cancelled.' }, 409);
 }
 
 async function cashTotals(env, id) {
-  const r = await env.DB.prepare("SELECT COUNT(*) AS count, COALESCE(SUM(amount_inr), 0) AS inr, COALESCE(SUM(CASE WHEN settlement_id IS NOT NULL THEN amount_inr END), 0) AS settledInr FROM prizes WHERE redeemed_by = ? AND status = 'redeemed'").bind(id).first();
+  const r = await env.DB.prepare("SELECT COUNT(*) AS count, COALESCE(SUM(amount_inr), 0) AS inr, COALESCE(SUM(CASE WHEN settlement <> 'pending' THEN amount_inr END), 0) AS settledInr FROM prizes WHERE redeemed_by = ? AND status = 'redeemed'").bind(id).first();
   return { count: r.count, inr: r.inr, settledInr: r.settledInr, pendingInr: r.inr - r.settledInr };
 }
 // GET /api/rewards/payouts -> the dealer's own cash prize payouts and their settlement status
