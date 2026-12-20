@@ -107,7 +107,7 @@ function isAdmin(request, env) {
   if (!h.startsWith('Bearer ')) return false;
   const t = h.slice(7);
   const path = new URL(request.url).pathname.replace(/\/+$/, '');
-  const cms = /^\/api\/admin\/(products|upload-image|email|site|seo)/.test(path);           // website-content endpoints
+  const cms = /^\/api\/admin\/(products|upload-image|email|site|seo|gallery)/.test(path);           // website-content endpoints
   const readProducts = request.method === 'GET' && path === '/api/admin/products'; // loyalty may read the product list
   const ok = (v) => !!v && safeEqual(t, v);
   return ok(env.ADMIN_TOKEN) || (cms && ok(env.CMS_ADMIN_TOKEN)) || ((!cms || readProducts) && ok(env.LOYALTY_ADMIN_TOKEN));
@@ -1513,7 +1513,7 @@ async function adminClaimAct({ request, env }) {
   return json({ error: 'action must be fulfil or reject.' }, 400);
 }
 
-const REWARD_HANDLERS = new Set([adminPaymentHistory, handleCashClaims, handleCashClaimCreate, adminCashClaimList, adminCashClaimAct, handleClaimCreate, handleMyClaims, adminPayoutClaimList, adminPayoutClaimAct, handleMyPayouts, adminPrizePayouts, adminPrizeSettle, adminCashPayouts, handleManualPayout, adminPayouts, adminPayoutDealer, adminReceiptCreate, adminReceipts, adminReceipt, adminReceiptCancel, handlePrize, adminBatchAct, adminDealerProfile, adminSeoGet, adminSeoSave, adminSeoReset, handleSite, adminSiteGet, adminSiteSave, adminSiteReset, adminList, adminOverview, adminBatches, adminEmailSend, adminEmailLog, handleCatalog, handleImage, adminSeed, adminUploadImage, adminReport, handleClaim, adminClaimsList, adminClaimAct, handleScan, handleSummary, handleRedeem, adminProductsList, adminProductSave,
+const REWARD_HANDLERS = new Set([handleGallery, adminGalleryGet, adminGallerySave, adminPaymentHistory, handleCashClaims, handleCashClaimCreate, adminCashClaimList, adminCashClaimAct, handleClaimCreate, handleMyClaims, adminPayoutClaimList, adminPayoutClaimAct, handleMyPayouts, adminPrizePayouts, adminPrizeSettle, adminCashPayouts, handleManualPayout, adminPayouts, adminPayoutDealer, adminReceiptCreate, adminReceipts, adminReceipt, adminReceiptCancel, handlePrize, adminBatchAct, adminDealerProfile, adminSeoGet, adminSeoSave, adminSeoReset, handleSite, adminSiteGet, adminSiteSave, adminSiteReset, adminList, adminOverview, adminBatches, adminEmailSend, adminEmailLog, handleCatalog, handleImage, adminSeed, adminUploadImage, adminReport, handleClaim, adminClaimsList, adminClaimAct, handleScan, handleSummary, handleRedeem, adminProductsList, adminProductSave,
   adminGenerate, adminRedemptionsList, adminRedemptionAct, adminMilestonesList, adminMilestoneSave]);
 
 // ---------- Landing page content (editable from the CMS module) ----------
@@ -1729,6 +1729,42 @@ async function adminSeoReset({ request, env }) {
   return json({ success: true, content: DEFAULT_SEO });
 }
 
+// ---------- Photo gallery (landing page carousel) ----------
+// stored as site_content 'gallery': [{ imageId, caption }]. Images are protected from clean-up automatically.
+async function galleryItems(env) {
+  const r = await env.DB.prepare("SELECT v FROM site_content WHERE k = 'gallery'").first();
+  let items = []; try { items = r ? JSON.parse(r.v) : []; } catch (e) { items = []; }
+  return Array.isArray(items) ? items : [];
+}
+// GET /api/gallery  (public)
+async function handleGallery({ env }) {
+  const items = (await galleryItems(env)).filter((x) => /^[a-f0-9]{24}$/.test(String(x.imageId || '')));
+  return json({ items: items.map((x) => ({ image: '/api/image?id=' + x.imageId, caption: String(x.caption || '').slice(0, 120) })) }, 200, { 'Cache-Control': 'no-cache' });
+}
+// GET /api/admin/gallery
+async function adminGalleryGet({ request, env }) {
+  if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
+  return json({ items: await galleryItems(env) });
+}
+// POST /api/admin/gallery { items: [{ imageId, caption }] }  (max 12 slides)
+async function adminGallerySave({ request, env }) {
+  if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
+  const b = (await readJson(request, 20000)) || {};
+  if (!Array.isArray(b.items)) return json({ error: 'Nothing to save.' }, 400);
+  const items = [];
+  for (const x of b.items.slice(0, 12)) {
+    const id = String((x && x.imageId) || '');
+    if (!/^[a-f0-9]{24}$/.test(id)) continue;
+    if (!(await env.DB.prepare('SELECT id FROM product_images WHERE id = ?').bind(id).first())) {
+      return json({ error: 'One of the photos is missing on the server. Upload it again.' }, 400);
+    }
+    items.push({ imageId: id, caption: clean(x.caption, 120) });
+  }
+  await env.DB.prepare("INSERT INTO site_content (k, v, updated_at) VALUES ('gallery', ?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v, updated_at = excluded.updated_at")
+    .bind(JSON.stringify(items), Date.now()).run();
+  return json({ success: true, count: items.length });
+}
+
 // ---------- Router ----------
 async function handlePing({ env }) {
   // Shows only true/false, never the secret values. Use it to check your setup.
@@ -1755,6 +1791,7 @@ async function handlePing({ env }) {
     cashOnlySettlement: true,
     payoutClaims: true,
     cashClaims: true,
+    gallery: true,
     paymentHistory: true,
     claimMinInr: claimMinInr(env),
     dealerPayoutSettlement: true,
@@ -1812,6 +1849,9 @@ const ROUTES = {
   'POST /api/admin/seo/reset': adminSeoReset,
   'GET /api/site': handleSite,
   'GET /api/admin/site': adminSiteGet,
+  'GET /api/gallery': handleGallery,
+  'GET /api/admin/gallery': adminGalleryGet,
+  'POST /api/admin/gallery': adminGallerySave,
   'POST /api/admin/site': adminSiteSave,
   'POST /api/admin/site/reset': adminSiteReset,
   'GET /api/admin/overview': adminOverview,
