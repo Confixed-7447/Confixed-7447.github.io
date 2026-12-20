@@ -113,6 +113,38 @@ h1,h2,h3{line-height:1.25;margin-bottom:.75rem}
 .hero-text p{max-width:700px;margin:0 auto 2rem;font-size:1.05rem;line-height:1.6;color:#e2e8e8}
 .hero-actions{display:flex;flex-wrap:wrap;justify-content:center;gap:.8rem}
 @media (max-width:700px){.hero-text{padding:2.5rem 1.2rem 3rem}.hero-text h1{font-size:1.7rem}}
+/* ===== Professional refinement: calmer type, spacing, cards and CTA ===== */
+:root{--ink:#14201f;--muted:#5b6868;--teal:#009999;--teal-d:#007777;--line:#e4ecec;--paper:#f7faf9}
+body{background:var(--paper);color:var(--ink);font-family:"Segoe UI",system-ui,-apple-system,Roboto,Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+header{padding:.85rem 2rem;box-shadow:0 1px 0 var(--line),0 8px 24px rgba(17,17,17,.05);border-bottom:3px solid var(--teal)}
+nav a{font-weight:600;letter-spacing:.01em;color:var(--ink);padding:.35rem 0;position:relative}
+nav a::after{content:"";position:absolute;left:0;bottom:-2px;width:0;height:2px;background:var(--teal);transition:width .3s ease}
+nav a:hover::after,nav a.active::after{width:100%}
+nav a:hover,nav a.active{color:var(--teal-d);border-color:transparent}
+.hero-text .badge{font-size:.72rem;letter-spacing:.18em;padding:.4rem 1rem;border-radius:999px;background:rgba(0,153,153,.9)}
+.hero-text h1{font-size:clamp(1.9rem,4vw,2.8rem);font-weight:700;letter-spacing:-.01em;line-height:1.2}
+.hero-text p{font-size:1.08rem;color:#d9e6e6}
+.wrap{padding:5.5rem 1.5rem}
+.title{font-size:clamp(1.6rem,3vw,2.1rem);font-weight:700;letter-spacing:-.01em;margin:0 0 3.2rem;color:var(--ink)}
+.title span{color:var(--teal-d)}
+.title::after{width:56px;height:2px;margin:1.1rem auto 0;border-radius:2px;background:linear-gradient(90deg,var(--teal),var(--teal-d))}
+.grid{gap:1.75rem}
+.card{background:#fff;border:1px solid var(--line);border-top:3px solid var(--teal);border-radius:14px;padding:2.2rem 2rem;box-shadow:0 10px 30px rgba(17,17,17,.06);transition:transform .35s ease,box-shadow .35s ease,border-color .35s ease}
+.card:hover{transform:translateY(-6px);box-shadow:0 18px 40px rgba(0,119,119,.14);border-color:#cfe6e6}
+.card .icon{width:58px;height:58px;border-radius:50%;background:#e6f4f4;display:flex;align-items:center;justify-content:center;font-size:1.6rem;margin-bottom:1.2rem}
+.card h3{font-size:1.12rem;font-weight:700;margin:0 0 .6rem;color:var(--ink)}
+.card p{color:var(--muted);font-size:.97rem;line-height:1.65;margin:0}
+.band{background:linear-gradient(135deg,#111,#1c2828 60%,#007777);padding:5rem 1.5rem;border-radius:0}
+.band h2{font-size:clamp(1.5rem,3vw,2rem);font-weight:700;margin-bottom:.8rem}
+.band p{font-size:1.05rem;color:#cfe0e0;max-width:620px;margin:0 auto 2rem;line-height:1.65}
+.btn{border-radius:999px;padding:.85rem 2.1rem;font-weight:600;letter-spacing:.01em;box-shadow:0 6px 16px rgba(0,119,119,.22)}
+.btn.dark{background:#fff;color:var(--ink);box-shadow:none}
+.btn.dark:hover{background:#eaf4f4}
+footer{background:#0f1716;border-top:3px solid var(--teal);padding:3rem 1.5rem 1.8rem}
+footer h4{font-size:.9rem;letter-spacing:.12em;text-transform:uppercase;color:#fff;margin-bottom:.9rem}
+footer a{color:#b9c9c8}
+footer a:hover{color:#fff}
+@media (max-width:700px){.wrap{padding:3.5rem 1.2rem}.title{margin-bottom:2.2rem}.card{padding:1.8rem 1.5rem}}
 </style>
 </head>
 <body>
