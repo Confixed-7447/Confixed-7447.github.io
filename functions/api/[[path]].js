@@ -1737,20 +1737,25 @@ async function galleryItems(env) {
   return Array.isArray(items) ? items : [];
 }
 // GET /api/gallery  (public)
+async function galleryTitle(env) {
+  const r = await env.DB.prepare("SELECT v FROM site_content WHERE k = 'gallery_title'").first();
+  return r ? String(r.v).slice(0, 80) : '';
+}
 async function handleGallery({ env }) {
   const items = (await galleryItems(env)).filter((x) => /^[a-f0-9]{24}$/.test(String(x.imageId || '')));
-  return json({ items: items.map((x) => ({ image: '/api/image?id=' + x.imageId, caption: String(x.caption || '').slice(0, 120) })) }, 200, { 'Cache-Control': 'no-cache' });
+  return json({ title: await galleryTitle(env), items: items.map((x) => ({ image: '/api/image?id=' + x.imageId, caption: String(x.caption || '').slice(0, 120) })) }, 200, { 'Cache-Control': 'no-cache' });
 }
 // GET /api/admin/gallery
 async function adminGalleryGet({ request, env }) {
   if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
-  return json({ items: await galleryItems(env) });
+  return json({ items: await galleryItems(env), title: await galleryTitle(env) });
 }
 // POST /api/admin/gallery { items: [{ imageId, caption }] }  (max 12 slides)
 async function adminGallerySave({ request, env }) {
   if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
   const b = (await readJson(request, 20000)) || {};
   if (!Array.isArray(b.items)) return json({ error: 'Nothing to save.' }, 400);
+  const title = clean(b.title, 80);
   const items = [];
   for (const x of b.items.slice(0, 12)) {
     const id = String((x && x.imageId) || '');
@@ -1760,9 +1765,11 @@ async function adminGallerySave({ request, env }) {
     }
     items.push({ imageId: id, caption: clean(x.caption, 120) });
   }
-  await env.DB.prepare("INSERT INTO site_content (k, v, updated_at) VALUES ('gallery', ?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v, updated_at = excluded.updated_at")
-    .bind(JSON.stringify(items), Date.now()).run();
-  return json({ success: true, count: items.length });
+  await env.DB.batch([
+    env.DB.prepare("INSERT INTO site_content (k, v, updated_at) VALUES ('gallery', ?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v, updated_at = excluded.updated_at").bind(JSON.stringify(items), Date.now()),
+    env.DB.prepare("INSERT INTO site_content (k, v, updated_at) VALUES ('gallery_title', ?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v, updated_at = excluded.updated_at").bind(title, Date.now()),
+  ]);
+  return json({ success: true, count: items.length, title });
 }
 
 // ---------- Router ----------
