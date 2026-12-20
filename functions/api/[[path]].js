@@ -452,6 +452,15 @@ async function ensureRewards(env) {
     `CREATE TABLE IF NOT EXISTS milestone_claims (dealer_id TEXT NOT NULL, milestone_id INTEGER NOT NULL, points INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','fulfilled','rejected')), admin_note TEXT, created_at INTEGER NOT NULL, processed_at INTEGER, PRIMARY KEY (dealer_id, milestone_id))`,
     `CREATE TABLE IF NOT EXISTS scan_limits (dealer_id TEXT PRIMARY KEY, fails INTEGER NOT NULL, window_start INTEGER NOT NULL, locked_until INTEGER NOT NULL DEFAULT 0)`,
     `CREATE TABLE IF NOT EXISTS app_meta (k TEXT PRIMARY KEY, v TEXT)`,
+    `CREATE TABLE IF NOT EXISTS stock_items (id INTEGER PRIMARY KEY AUTOINCREMENT, sku TEXT NOT NULL UNIQUE, name TEXT NOT NULL, unit TEXT NOT NULL DEFAULT 'pcs', qty REAL NOT NULL DEFAULT 0 CHECK (qty >= 0), price_inr REAL NOT NULL DEFAULT 0, reorder_level REAL NOT NULL DEFAULT 0, created_at INTEGER NOT NULL)`,
+    `CREATE TABLE IF NOT EXISTS stock_moves (id INTEGER PRIMARY KEY AUTOINCREMENT, item_id INTEGER NOT NULL, change REAL NOT NULL, reason TEXT NOT NULL, ref TEXT, note TEXT, created_at INTEGER NOT NULL)`,
+    `CREATE INDEX IF NOT EXISTS idx_stock_moves_item ON stock_moves(item_id, created_at)`,
+    `CREATE TABLE IF NOT EXISTS invoices (id INTEGER PRIMARY KEY AUTOINCREMENT, invoice_no TEXT NOT NULL UNIQUE, dealer_id TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'unpaid' CHECK (status IN ('unpaid','part','paid','void')), subtotal REAL NOT NULL, tax_pct REAL NOT NULL DEFAULT 0, tax REAL NOT NULL DEFAULT 0, total REAL NOT NULL, paid REAL NOT NULL DEFAULT 0, due_at INTEGER, note TEXT, created_at INTEGER NOT NULL, updated_at INTEGER)`,
+    `CREATE INDEX IF NOT EXISTS idx_invoices_dealer ON invoices(dealer_id, status)`,
+    `CREATE TABLE IF NOT EXISTS invoice_lines (id INTEGER PRIMARY KEY AUTOINCREMENT, invoice_id INTEGER NOT NULL, item_id INTEGER, description TEXT NOT NULL, qty REAL NOT NULL, rate REAL NOT NULL, amount REAL NOT NULL)`,
+    `CREATE INDEX IF NOT EXISTS idx_invoice_lines_inv ON invoice_lines(invoice_id)`,
+    `CREATE TABLE IF NOT EXISTS payments (id INTEGER PRIMARY KEY AUTOINCREMENT, invoice_id INTEGER NOT NULL, dealer_id TEXT NOT NULL, amount REAL NOT NULL CHECK (amount > 0), method TEXT, ref TEXT, created_at INTEGER NOT NULL)`,
+    `CREATE INDEX IF NOT EXISTS idx_payments_dealer ON payments(dealer_id, created_at)`,
     `CREATE TABLE IF NOT EXISTS email_log (id INTEGER PRIMARY KEY AUTOINCREMENT, recipients TEXT NOT NULL, subject TEXT NOT NULL, status TEXT NOT NULL, detail TEXT, created_at INTEGER NOT NULL)`,
     `CREATE TABLE IF NOT EXISTS site_content (k TEXT PRIMARY KEY, v TEXT NOT NULL, updated_at INTEGER NOT NULL)`,
     `CREATE TABLE IF NOT EXISTS cash_claims (id INTEGER PRIMARY KEY AUTOINCREMENT, dealer_id TEXT NOT NULL, amount_inr INTEGER NOT NULL CHECK (amount_inr > 0), status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','rejected')), note TEXT, created_at INTEGER NOT NULL, decided_at INTEGER)`,
@@ -472,24 +481,27 @@ async function ensureRewards(env) {
   }
   const cHave = (await env.DB.prepare('PRAGMA table_info(coupons)').all()).results.map((r) => r.name);
   if (!cHave.includes('prize_inr')) await env.DB.prepare('ALTER TABLE coupons ADD COLUMN prize_inr INTEGER NOT NULL DEFAULT 0').run(); // legacy, no longer used
-  // one-time migration (bill adjustments removed): revert them to Pending and cancel the receipts that created them
-  const mig = await env.DB.prepare("SELECT v FROM app_meta WHERE k = 'no_bill_v1'").first();
-  if (!mig) {
-    await env.DB.batch([
-      env.DB.prepare("UPDATE settlements SET status = 'cancelled' WHERE method = 'bill_adjustment' AND status = 'active'"),
-      env.DB.prepare("UPDATE prizes SET settlement = 'pending', settled_at = NULL, settle_note = NULL, settlement_id = NULL WHERE settlement = 'bill' OR settlement_id IN (SELECT id FROM settlements WHERE method = 'bill_adjustment')"),
-      env.DB.prepare("INSERT OR REPLACE INTO app_meta (k, v) VALUES ('no_bill_v1', '1')"),
-    ]);
-  }
   const pCols = (await env.DB.prepare('PRAGMA table_info(prizes)').all()).results.map((r) => r.name);
   if (!pCols.includes('settlement')) await env.DB.prepare("ALTER TABLE prizes ADD COLUMN settlement TEXT NOT NULL DEFAULT 'pending'").run();
   if (!pCols.includes('settled_at')) await env.DB.prepare('ALTER TABLE prizes ADD COLUMN settled_at INTEGER').run();
   if (!pCols.includes('settle_note')) await env.DB.prepare('ALTER TABLE prizes ADD COLUMN settle_note TEXT').run();
   if (!pCols.includes('contractor_ref')) await env.DB.prepare('ALTER TABLE prizes ADD COLUMN contractor_ref TEXT').run();
+  const dCols = (await env.DB.prepare('PRAGMA table_info(dealers)').all()).results.map((r) => r.name);
+  if (!dCols.includes('credit_limit')) await env.DB.prepare('ALTER TABLE dealers ADD COLUMN credit_limit REAL NOT NULL DEFAULT 0').run();
   if (!cHave.includes('batch_id')) await env.DB.prepare('ALTER TABLE coupons ADD COLUMN batch_id TEXT').run();
   await env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_coupons_batch ON coupons(batch_id)').run();
   const zHave = (await env.DB.prepare('PRAGMA table_info(prizes)').all()).results.map((r) => r.name);
   if (!zHave.includes('settlement_id')) await env.DB.prepare('ALTER TABLE prizes ADD COLUMN settlement_id TEXT').run();
+  // one-time migration (bill adjustments removed): revert them to Pending and cancel the receipts that created them
+  const mig = await env.DB.prepare("SELECT v FROM app_meta WHERE k = 'no_bill_v1'").first();
+  if (!mig) {
+    const hasReceipts = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'settlements'").first();
+    await env.DB.batch([
+      ...(hasReceipts ? [env.DB.prepare("UPDATE settlements SET status = 'cancelled' WHERE method = 'bill_adjustment' AND status = 'active'")] : []),
+      env.DB.prepare("UPDATE prizes SET settlement = 'pending', settled_at = NULL, settle_note = NULL, settlement_id = NULL WHERE settlement = 'bill'"),
+      env.DB.prepare("INSERT OR REPLACE INTO app_meta (k, v) VALUES ('no_bill_v1', '1')"),
+    ]);
+  }
   await env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_prizes_dealer ON prizes(redeemed_by, redeemed_at)').run();
   const seed = await env.DB.prepare("INSERT OR IGNORE INTO app_meta (k, v) VALUES ('milestones_seeded', '1')").run();
   if (seed.meta.changes) {
@@ -1513,7 +1525,7 @@ async function adminClaimAct({ request, env }) {
   return json({ error: 'action must be fulfil or reject.' }, 400);
 }
 
-const REWARD_HANDLERS = new Set([handleGallery, adminGalleryGet, adminGallerySave, adminPaymentHistory, handleCashClaims, handleCashClaimCreate, adminCashClaimList, adminCashClaimAct, handleClaimCreate, handleMyClaims, adminPayoutClaimList, adminPayoutClaimAct, handleMyPayouts, adminPrizePayouts, adminPrizeSettle, adminCashPayouts, handleManualPayout, adminPayouts, adminPayoutDealer, adminReceiptCreate, adminReceipts, adminReceipt, adminReceiptCancel, handlePrize, adminBatchAct, adminDealerProfile, adminSeoGet, adminSeoSave, adminSeoReset, handleSite, adminSiteGet, adminSiteSave, adminSiteReset, adminList, adminOverview, adminBatches, adminEmailSend, adminEmailLog, handleCatalog, handleImage, adminSeed, adminUploadImage, adminReport, handleClaim, adminClaimsList, adminClaimAct, handleScan, handleSummary, handleRedeem, adminProductsList, adminProductSave,
+const REWARD_HANDLERS = new Set([adminStockList, adminStockSave, adminStockMove, adminInvoiceCreate, adminInvoiceList, adminInvoiceGet, adminInvoicePay, adminInvoiceVoid, adminDealerAccount, adminDealerCredit, adminLedger, handleGallery, adminGalleryGet, adminGallerySave, adminPaymentHistory, handleCashClaims, handleCashClaimCreate, adminCashClaimList, adminCashClaimAct, handleClaimCreate, handleMyClaims, adminPayoutClaimList, adminPayoutClaimAct, handleMyPayouts, adminPrizePayouts, adminPrizeSettle, adminCashPayouts, handleManualPayout, adminPayouts, adminPayoutDealer, adminReceiptCreate, adminReceipts, adminReceipt, adminReceiptCancel, handlePrize, adminBatchAct, adminDealerProfile, adminSeoGet, adminSeoSave, adminSeoReset, handleSite, adminSiteGet, adminSiteSave, adminSiteReset, adminList, adminOverview, adminBatches, adminEmailSend, adminEmailLog, handleCatalog, handleImage, adminSeed, adminUploadImage, adminReport, handleClaim, adminClaimsList, adminClaimAct, handleScan, handleSummary, handleRedeem, adminProductsList, adminProductSave,
   adminGenerate, adminRedemptionsList, adminRedemptionAct, adminMilestonesList, adminMilestoneSave]);
 
 // ---------- Landing page content (editable from the CMS module) ----------
@@ -1772,6 +1784,187 @@ async function adminGallerySave({ request, env }) {
   return json({ success: true, count: items.length, title });
 }
 
+// ---------- Stock & billing (loyalty admin) ----------
+const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+const invNo = (d) => 'INV-' + d.getUTCFullYear() + String(d.getUTCMonth() + 1).padStart(2, '0');
+// GET /api/admin/stock
+async function adminStockList({ request, env }) {
+  if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
+  const { results } = await env.DB.prepare('SELECT id, sku, name, unit, qty, price_inr, reorder_level, created_at FROM stock_items ORDER BY name').all();
+  return json({ items: results });
+}
+// POST /api/admin/stock { id?, sku, name, unit, priceInr, reorderLevel, openingQty }  -> create or edit an item
+async function adminStockSave({ request, env }) {
+  if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
+  const b = (await readJson(request)) || {};
+  const name = clean(b.name, 100), sku = clean(b.sku, 30).toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+  const unit = clean(b.unit, 12) || 'pcs', price = Number(b.priceInr), reorder = Number(b.reorderLevel) || 0, opening = Number(b.openingQty) || 0;
+  if (name.length < 2 || !sku) return json({ error: 'Item name and code are required.' }, 400);
+  if (!(price >= 0)) return json({ error: 'Price must be 0 or more.' }, 400);
+  if (b.id) {
+    const r = await env.DB.prepare('UPDATE stock_items SET name = ?, sku = ?, unit = ?, price_inr = ?, reorder_level = ? WHERE id = ?')
+      .bind(name, sku, unit, r2(price), r2(reorder), Number(b.id)).run();
+    return r.meta.changes ? json({ success: true }) : json({ error: 'Item not found.' }, 404);
+  }
+  if (opening < 0) return json({ error: 'Opening stock cannot be negative.' }, 400);
+  try {
+    await env.DB.prepare('INSERT INTO stock_items (sku, name, unit, qty, price_inr, reorder_level, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .bind(sku, name, unit, r2(opening), r2(price), r2(reorder), Date.now()).run();
+  } catch (e) { return json({ error: 'That item code is already used.' }, 409); }
+  if (opening > 0) {
+    const it = await env.DB.prepare('SELECT id FROM stock_items WHERE sku = ?').bind(sku).first();
+    await env.DB.prepare("INSERT INTO stock_moves (item_id, change, reason, note, created_at) VALUES (?, ?, 'opening', 'Opening stock', ?)").bind(it.id, r2(opening), Date.now()).run();
+  }
+  return json({ success: true }, 201);
+}
+// POST /api/admin/stock/move { itemId, change, reason: purchase|adjust|damage, note }
+async function adminStockMove({ request, env }) {
+  if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
+  const b = (await readJson(request)) || {}, id = Number(b.itemId), change = Number(b.change);
+  const reason = ['purchase', 'adjust', 'damage'].includes(b.reason) ? b.reason : null;
+  if (!Number.isInteger(id) || !(change !== 0) || !reason) return json({ error: 'Choose an item, a non-zero change and a reason.' }, 400);
+  const signed = reason === 'purchase' ? Math.abs(change) : reason === 'damage' ? -Math.abs(change) : change;
+  try {
+    const r = await env.DB.batch([
+      env.DB.prepare('UPDATE stock_items SET qty = qty + ? WHERE id = ?').bind(r2(signed), id),
+      env.DB.prepare('INSERT INTO stock_moves (item_id, change, reason, note, created_at) SELECT id, ?, ?, ?, ? FROM stock_items WHERE id = ?').bind(r2(signed), reason, clean(b.note, 120) || null, Date.now(), id),
+    ]);
+    if (!r[0].meta.changes) return json({ error: 'Item not found.' }, 404);
+  } catch (e) { return json({ error: 'Stock cannot go below zero.' }, 400); }
+  return json({ success: true });
+}
+// POST /api/admin/invoices { dealerId, lines:[{itemId, qty, rate?}], taxPct, dueDays, note, overrideCredit }
+async function adminInvoiceCreate({ request, env }) {
+  if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
+  const b = (await readJson(request, 20000)) || {};
+  const dealerId = clean(b.dealerId, 20).toUpperCase();
+  const dealer = await env.DB.prepare('SELECT dealer_id, name, shop_name, credit_limit FROM dealers WHERE dealer_id = ?').bind(dealerId).first();
+  if (!dealer) return json({ error: 'Choose a dealer.' }, 400);
+  const lines = Array.isArray(b.lines) ? b.lines.slice(0, 40) : [];
+  if (!lines.length) return json({ error: 'Add at least one item.' }, 400);
+  const built = [];
+  for (const l of lines) {
+    const it = await env.DB.prepare('SELECT id, name, qty, price_inr FROM stock_items WHERE id = ?').bind(Number(l.itemId)).first();
+    if (!it) return json({ error: 'An item on the bill no longer exists.' }, 400);
+    const qty = Number(l.qty), rate = l.rate === undefined || l.rate === '' ? it.price_inr : Number(l.rate);
+    if (!(qty > 0)) return json({ error: `Enter a quantity for ${it.name}.` }, 400);
+    if (!(rate >= 0)) return json({ error: `Enter a valid rate for ${it.name}.` }, 400);
+    if (qty > it.qty) return json({ error: `Only ${it.qty} in stock for ${it.name}.` }, 400);
+    built.push({ item: it, qty: r2(qty), rate: r2(rate), amount: r2(qty * rate) });
+  }
+  const subtotal = r2(built.reduce((x, l) => x + l.amount, 0));
+  const taxPct = Math.min(28, Math.max(0, Number(b.taxPct) || 0));
+  const tax = r2(subtotal * taxPct / 100), total = r2(subtotal + tax);
+  const owing = await env.DB.prepare("SELECT COALESCE(SUM(total - paid), 0) AS o FROM invoices WHERE dealer_id = ? AND status IN ('unpaid','part')").bind(dealerId).first();
+  if (dealer.credit_limit > 0 && owing.o + total > dealer.credit_limit && !b.overrideCredit) {
+    return json({ error: `Credit limit exceeded. ${dealer.shop_name} owes ₹${r2(owing.o)} of a ₹${dealer.credit_limit} limit. Record a payment, raise the limit, or confirm the override.`, creditExceeded: true, owing: r2(owing.o), limit: dealer.credit_limit }, 409);
+  }
+  const now = new Date(), dueDays = Math.max(0, Math.min(365, Number(b.dueDays) || 0));
+  const prefix = invNo(now);
+  const cnt = await env.DB.prepare('SELECT COUNT(*) AS n FROM invoices WHERE invoice_no LIKE ?').bind(prefix + '-%').first();
+  const no = prefix + '-' + String(cnt.n + 1).padStart(4, '0');
+  const stmts = [env.DB.prepare(`INSERT INTO invoices (invoice_no, dealer_id, status, subtotal, tax_pct, tax, total, paid, due_at, note, created_at, updated_at)
+      VALUES (?, ?, 'unpaid', ?, ?, ?, ?, 0, ?, ?, ?, ?)`).bind(no, dealerId, subtotal, taxPct, tax, total, dueDays ? now.getTime() + dueDays * 86400000 : null, clean(b.note, 200) || null, now.getTime(), now.getTime())];
+  for (const l of built) {
+    stmts.push(env.DB.prepare('INSERT INTO invoice_lines (invoice_id, item_id, description, qty, rate, amount) SELECT id, ?, ?, ?, ?, ? FROM invoices WHERE invoice_no = ?').bind(l.item.id, l.item.name, l.qty, l.rate, l.amount, no));
+    stmts.push(env.DB.prepare('UPDATE stock_items SET qty = qty - ? WHERE id = ?').bind(l.qty, l.item.id));
+    stmts.push(env.DB.prepare("INSERT INTO stock_moves (item_id, change, reason, ref, created_at) VALUES (?, ?, 'sale', ?, ?)").bind(l.item.id, -l.qty, no, now.getTime()));
+  }
+  try { await env.DB.batch(stmts); } catch (e) { return json({ error: 'Could not save the bill. Stock may have changed; please check and try again.' }, 409); }
+  return json({ success: true, invoiceNo: no, total }, 201);
+}
+// GET /api/admin/invoices?status=open|paid|void|all&dealer=CF-XXXXXX
+async function adminInvoiceList({ request, env }) {
+  if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
+  const sp = new URL(request.url).searchParams, st = sp.get('status') || 'open', dl = clean(sp.get('dealer') || '', 20).toUpperCase() || null;
+  const { results } = await env.DB.prepare(
+    `SELECT i.id, i.invoice_no, i.dealer_id, i.status, i.total, i.paid, i.due_at, i.created_at, d.name, d.shop_name
+     FROM invoices i JOIN dealers d ON d.dealer_id = i.dealer_id
+     WHERE (?1 = 'all' OR (?1 = 'open' AND i.status IN ('unpaid','part')) OR i.status = ?1) AND (?2 IS NULL OR i.dealer_id = ?2)
+     ORDER BY i.id DESC LIMIT 300`).bind(st, dl).all();
+  return json({ invoices: results });
+}
+// GET /api/admin/invoice?id=  -> one bill with lines and payments
+async function adminInvoiceGet({ request, env }) {
+  if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
+  const id = Number(new URL(request.url).searchParams.get('id'));
+  const inv = await env.DB.prepare('SELECT i.*, d.name, d.shop_name, d.phone, d.address FROM invoices i JOIN dealers d ON d.dealer_id = i.dealer_id WHERE i.id = ?').bind(id).first();
+  if (!inv) return json({ error: 'Bill not found.' }, 404);
+  const lines = (await env.DB.prepare('SELECT description, qty, rate, amount FROM invoice_lines WHERE invoice_id = ? ORDER BY id').bind(id).all()).results;
+  const pays = (await env.DB.prepare('SELECT amount, method, ref, created_at FROM payments WHERE invoice_id = ? ORDER BY id').bind(id).all()).results;
+  return json({ invoice: inv, lines, payments: pays });
+}
+// POST /api/admin/invoices/pay { invoiceId, amount, method, ref }
+async function adminInvoicePay({ request, env }) {
+  if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
+  const b = (await readJson(request)) || {}, id = Number(b.invoiceId), amount = r2(Number(b.amount));
+  if (!Number.isInteger(id) || !(amount > 0)) return json({ error: 'Enter an amount greater than zero.' }, 400);
+  const inv = await env.DB.prepare("SELECT id, dealer_id, total, paid, status FROM invoices WHERE id = ?").bind(id).first();
+  if (!inv || inv.status === 'void' || inv.status === 'paid') return json({ error: 'This bill cannot take a payment.' }, 400);
+  if (amount > r2(inv.total - inv.paid)) return json({ error: `Only ₹${r2(inv.total - inv.paid)} is due on this bill.` }, 400);
+  const now = Date.now();
+  const up = await env.DB.prepare(`UPDATE invoices SET paid = paid + ?, status = CASE WHEN paid + ? >= total - 0.005 THEN 'paid' ELSE 'part' END, updated_at = ?
+     WHERE id = ? AND status IN ('unpaid','part') AND total - paid >= ?`).bind(amount, amount, now, id, amount).run();
+  if (!up.meta.changes) return json({ error: 'Payment could not be recorded. Please refresh and try again.' }, 409);
+  await env.DB.prepare('INSERT INTO payments (invoice_id, dealer_id, amount, method, ref, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+    .bind(id, inv.dealer_id, amount, clean(b.method, 20) || 'cash', clean(b.ref, 60) || null, now).run();
+  return json({ success: true }, 201);
+}
+// POST /api/admin/invoices/void { id }  -> only bills with no payments; the stock is returned
+async function adminInvoiceVoid({ request, env }) {
+  if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
+  const id = Number((await readJson(request) || {}).id);
+  const inv = await env.DB.prepare('SELECT id, invoice_no, status, paid FROM invoices WHERE id = ?').bind(id).first();
+  if (!inv) return json({ error: 'Bill not found.' }, 404);
+  if (inv.status === 'void') return json({ error: 'Already voided.' }, 409);
+  if (inv.paid > 0) return json({ error: 'A bill with payments cannot be voided.' }, 409);
+  const lines = (await env.DB.prepare('SELECT item_id, qty FROM invoice_lines WHERE invoice_id = ?').bind(id).all()).results;
+  const now = Date.now();
+  await env.DB.batch([
+    env.DB.prepare("UPDATE invoices SET status = 'void', updated_at = ? WHERE id = ? AND status IN ('unpaid','part') AND paid = 0").bind(now, id),
+    ...lines.flatMap((l) => [
+      env.DB.prepare('UPDATE stock_items SET qty = qty + ? WHERE id = ?').bind(l.qty, l.item_id),
+      env.DB.prepare("INSERT INTO stock_moves (item_id, change, reason, ref, created_at) VALUES (?, ?, 'void', ?, ?)").bind(l.item_id, l.qty, inv.invoice_no, now)]),
+  ]);
+  return json({ success: true });
+}
+// GET /api/admin/dealer-account?id=  -> profile, credit, active orders, payments
+async function adminDealerAccount({ request, env }) {
+  if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
+  const id = clean(new URL(request.url).searchParams.get('id') || '', 20).toUpperCase();
+  const d = await env.DB.prepare('SELECT dealer_id, name, phone, shop_name, address, status, credit_limit, created_at FROM dealers WHERE dealer_id = ?').bind(id).first();
+  if (!d) return json({ error: 'Dealer not found.' }, 404);
+  const owing = await env.DB.prepare("SELECT COALESCE(SUM(total - paid), 0) AS o FROM invoices WHERE dealer_id = ? AND status IN ('unpaid','part')").bind(id).first();
+  const invoices = (await env.DB.prepare('SELECT id, invoice_no, status, total, paid, created_at, due_at FROM invoices WHERE dealer_id = ? ORDER BY id DESC LIMIT 100').bind(id).all()).results;
+  const payments = (await env.DB.prepare('SELECT p.amount, p.method, p.ref, p.created_at, i.invoice_no FROM payments p JOIN invoices i ON i.id = p.invoice_id WHERE p.dealer_id = ? ORDER BY p.id DESC LIMIT 100').bind(id).all()).results;
+  return json({ dealer: d, outstanding: r2(owing.o), available: Math.max(0, r2(d.credit_limit - owing.o)), activeOrders: invoices.filter((x) => x.status === 'unpaid' || x.status === 'part'), invoices, payments });
+}
+// POST /api/admin/dealer-account { dealerId, creditLimit }
+async function adminDealerCredit({ request, env }) {
+  if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
+  const b = (await readJson(request)) || {}, limit = Number(b.creditLimit);
+  if (!(limit >= 0) || limit > 10000000) return json({ error: 'Credit limit must be 0 or more (0 means no limit).' }, 400);
+  const r = await env.DB.prepare('UPDATE dealers SET credit_limit = ? WHERE dealer_id = ?').bind(r2(limit), clean(b.dealerId, 20).toUpperCase()).run();
+  return r.meta.changes ? json({ success: true }) : json({ error: 'Dealer not found.' }, 404);
+}
+// GET /api/admin/ledger?days=90  -> every stock movement, bill and payment, newest first
+async function adminLedger({ request, env }) {
+  if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
+  const days = Math.min(730, Math.max(1, Number(new URL(request.url).searchParams.get('days')) || 90));
+  const since = Date.now() - days * 86400000;
+  const { results } = await env.DB.prepare(`
+    SELECT m.created_at AS t, 'stock' AS kind, m.reason AS what, COALESCE(m.ref, '') AS ref, s.name AS party, m.change AS qty, NULL AS amount, COALESCE(m.note,'') AS note
+      FROM stock_moves m JOIN stock_items s ON s.id = m.item_id WHERE m.created_at >= ?1
+    UNION ALL
+    SELECT i.created_at, 'bill', i.status, i.invoice_no, d.shop_name, NULL, i.total, COALESCE(i.note,'')
+      FROM invoices i JOIN dealers d ON d.dealer_id = i.dealer_id WHERE i.created_at >= ?1
+    UNION ALL
+    SELECT p.created_at, 'payment', COALESCE(p.method,'cash'), COALESCE(p.ref,''), d.shop_name, NULL, p.amount, i.invoice_no
+      FROM payments p JOIN dealers d ON d.dealer_id = p.dealer_id JOIN invoices i ON i.id = p.invoice_id WHERE p.created_at >= ?1
+    ORDER BY t DESC LIMIT 500`).bind(since).all();
+  return json({ rows: results });
+}
+
 // ---------- Router ----------
 async function handlePing({ env }) {
   // Shows only true/false, never the secret values. Use it to check your setup.
@@ -1798,6 +1991,7 @@ async function handlePing({ env }) {
     cashOnlySettlement: true,
     payoutClaims: true,
     cashClaims: true,
+    billing: true,
     gallery: true,
     paymentHistory: true,
     claimMinInr: claimMinInr(env),
@@ -1830,6 +2024,17 @@ const ROUTES = {
   'POST /api/rewards/cash-claims': handleCashClaimCreate,
   'GET /api/admin/cash-claims': adminCashClaimList,
   'GET /api/admin/payment-history': adminPaymentHistory,
+  'GET /api/admin/stock': adminStockList,
+  'POST /api/admin/stock': adminStockSave,
+  'POST /api/admin/stock/move': adminStockMove,
+  'POST /api/admin/invoices': adminInvoiceCreate,
+  'GET /api/admin/invoices': adminInvoiceList,
+  'GET /api/admin/invoice': adminInvoiceGet,
+  'POST /api/admin/invoices/pay': adminInvoicePay,
+  'POST /api/admin/invoices/void': adminInvoiceVoid,
+  'GET /api/admin/dealer-account': adminDealerAccount,
+  'POST /api/admin/dealer-account': adminDealerCredit,
+  'GET /api/admin/ledger': adminLedger,
   'POST /api/admin/cash-claims': adminCashClaimAct,
   'GET /api/rewards/claims': handleMyClaims,
   'GET /api/admin/claim-payouts': adminPayoutClaimList,
