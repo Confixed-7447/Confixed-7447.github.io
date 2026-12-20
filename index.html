@@ -96,55 +96,6 @@ h1,h2,h3{line-height:1.25;margin-bottom:.75rem}
 .btn,.btn.wa,.btn.dark{border-radius:12px;transition:transform .25s ease,background-color .25s ease,box-shadow .25s ease;transform-origin:center}
 .btn:hover,.btn.wa:hover,.btn.dark:hover{transform:scale(1.05);box-shadow:0 8px 18px rgba(0,0,0,.18)}
 .btn:active{transform:scale(.98)}
-/* ===== Hero: flexbox, image block above a separate text block ===== */
-.hero-wrap{display:flex;flex-direction:column;width:100%;margin:0;padding:0;background:#111;color:#fff}
-.hero-media{position:relative;width:100%;aspect-ratio:16 / 9;height:auto;overflow:hidden;background:#1c2828}
-.hero-media img{display:block;width:100%;height:auto;object-fit:cover;object-position:center}
-.hero-media::after{content:"";position:absolute;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,var(--overlay,0.25))}
-/* previous dark tone, now with a slow animated sheen */
-.hero-text{display:flex;flex-direction:column;align-items:center;text-align:center;padding:3.5rem 1.5rem 4rem;background:linear-gradient(135deg,#111,#1c2828 60%,#007777);background-size:200% 200%;animation:heroSheen 14s ease-in-out infinite alternate}
-@keyframes heroSheen{0%{background-position:0% 50%}100%{background-position:100% 50%}}
-.hero-text>*{animation:heroRise .9s cubic-bezier(.22,.61,.36,1) both}
-.hero-text>*:nth-child(2){animation-delay:.12s}.hero-text>*:nth-child(3){animation-delay:.24s}.hero-text>*:nth-child(4){animation-delay:.36s}
-@keyframes heroRise{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
-@media (prefers-reduced-motion:reduce){.hero-text,.hero-text>*{animation:none}}
-.hero-text .badge{display:inline-block;background:#009999;color:#fff;padding:.3rem .9rem;font-size:.85rem;font-weight:700;letter-spacing:1.5px;border-radius:6px;margin-bottom:1rem;text-transform:uppercase}
-.hero-text h1{font-size:2.2rem;line-height:1.25;margin:0 0 1rem;color:#fff}
-.hero-text p{max-width:700px;margin:0 auto 2rem;font-size:1.05rem;line-height:1.6;color:#e2e8e8}
-.hero-actions{display:flex;flex-wrap:wrap;justify-content:center;gap:.8rem}
-@media (max-width:700px){.hero-text{padding:2.5rem 1.2rem 3rem}.hero-text h1{font-size:1.7rem}}
-/* ===== Professional refinement: calmer type, spacing, cards and CTA ===== */
-:root{--ink:#14201f;--muted:#5b6868;--teal:#009999;--teal-d:#007777;--line:#e4ecec;--paper:#f7faf9}
-body{background:var(--paper);color:var(--ink);font-family:"Segoe UI",system-ui,-apple-system,Roboto,Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
-header{padding:.85rem 2rem;box-shadow:0 1px 0 var(--line),0 8px 24px rgba(17,17,17,.05);border-bottom:3px solid var(--teal)}
-nav a{font-weight:600;letter-spacing:.01em;color:var(--ink);padding:.35rem 0;position:relative}
-nav a::after{content:"";position:absolute;left:0;bottom:-2px;width:0;height:2px;background:var(--teal);transition:width .3s ease}
-nav a:hover::after,nav a.active::after{width:100%}
-nav a:hover,nav a.active{color:var(--teal-d);border-color:transparent}
-.hero-text .badge{font-size:.72rem;letter-spacing:.18em;padding:.4rem 1rem;border-radius:999px;background:rgba(0,153,153,.9)}
-.hero-text h1{font-size:clamp(1.9rem,4vw,2.8rem);font-weight:700;letter-spacing:-.01em;line-height:1.2}
-.hero-text p{font-size:1.08rem;color:#d9e6e6}
-.wrap{padding:5.5rem 1.5rem}
-.title{font-size:clamp(1.6rem,3vw,2.1rem);font-weight:700;letter-spacing:-.01em;margin:0 0 3.2rem;color:var(--ink)}
-.title span{color:var(--teal-d)}
-.title::after{width:56px;height:2px;margin:1.1rem auto 0;border-radius:2px;background:linear-gradient(90deg,var(--teal),var(--teal-d))}
-.grid{gap:1.75rem}
-.card{background:#fff;border:1px solid var(--line);border-top:3px solid var(--teal);border-radius:14px;padding:2.2rem 2rem;box-shadow:0 10px 30px rgba(17,17,17,.06);transition:transform .35s ease,box-shadow .35s ease,border-color .35s ease}
-.card:hover{transform:translateY(-6px);box-shadow:0 18px 40px rgba(0,119,119,.14);border-color:#cfe6e6}
-.card .icon{width:58px;height:58px;border-radius:50%;background:#e6f4f4;display:flex;align-items:center;justify-content:center;font-size:1.6rem;margin-bottom:1.2rem}
-.card h3{font-size:1.12rem;font-weight:700;margin:0 0 .6rem;color:var(--ink)}
-.card p{color:var(--muted);font-size:.97rem;line-height:1.65;margin:0}
-.band{background:linear-gradient(135deg,#111,#1c2828 60%,#007777);padding:5rem 1.5rem;border-radius:0}
-.band h2{font-size:clamp(1.5rem,3vw,2rem);font-weight:700;margin-bottom:.8rem}
-.band p{font-size:1.05rem;color:#cfe0e0;max-width:620px;margin:0 auto 2rem;line-height:1.65}
-.btn{border-radius:999px;padding:.85rem 2.1rem;font-weight:600;letter-spacing:.01em;box-shadow:0 6px 16px rgba(0,119,119,.22)}
-.btn.dark{background:#fff;color:var(--ink);box-shadow:none}
-.btn.dark:hover{background:#eaf4f4}
-footer{background:#0f1716;border-top:3px solid var(--teal);padding:3rem 1.5rem 1.8rem}
-footer h4{font-size:.9rem;letter-spacing:.12em;text-transform:uppercase;color:#fff;margin-bottom:.9rem}
-footer a{color:#b9c9c8}
-footer a:hover{color:#fff}
-@media (max-width:700px){.wrap{padding:3.5rem 1.2rem}.title{margin-bottom:2.2rem}.card{padding:1.8rem 1.5rem}}
 </style>
 </head>
 <body>
@@ -166,20 +117,14 @@ footer a:hover{color:#fff}
   </nav>
 </header>
 <div class="announce" id="announce" style="display:none"></div>
-<section class="hero-wrap" id="home">
-  <div class="hero-media" id="banner">
-    <img id="bannerImg" src="file_00000000539881f886a1dc386d8bd497.png" alt="ConFixed banner" onerror="document.getElementById('banner').style.display='none'">
-  </div>
-  <div class="hero-text">
-    <div class="badge" id="heroBadge">Build Stronger • Finish Better</div>
-    <h1 id="heroTitle">Construction Chemicals You Can Trust</h1>
-    <p id="heroText">ConFixed, managed by ConFixed Buildochem, offers high-quality construction chemicals for the diverse needs of the building and construction industry.</p>
-    <div class="hero-actions">
-      <a id="heroBtn1" href="products.html" class="btn">Explore Products</a>
-      <a id="heroBtn2" href="https://wa.me/918001513568" target="_blank" rel="noopener" class="btn wa">Chat on WhatsApp</a>
-    </div>
-  </div>
-</section>
+<div class="banner" id="banner"><img id="bannerImg" src="file_00000000539881f886a1dc386d8bd497.png" alt="ConFixed banner" onerror="document.getElementById('banner').style.display='none'"></div>
+<div class="hero">
+  <div class="badge" id="heroBadge">Build Stronger • Finish Better</div>
+  <h1 id="heroTitle">Construction Chemicals You Can Trust</h1>
+  <p id="heroText">ConFixed, managed by ConFixed Buildochem, offers high-quality construction chemicals for the diverse needs of the building and construction industry.</p>
+  <a id="heroBtn1" href="products.html" class="btn">Explore Products</a>
+  <a id="heroBtn2" href="https://wa.me/918001513568" target="_blank" rel="noopener" class="btn wa">Chat on WhatsApp</a>
+</div>
 <div class="wrap" id="solSection">
   <h2 class="title" id="solTitle">Our <span>Solutions</span></h2>
   <div class="grid" id="solGrid"><div class="card"><div class="icon">🧱</div><h3>Wall Care and Paint</h3><p>Putty and cement paint for smooth, durable wall finishes.</p></div><div class="card"><div class="icon">🔲</div><h3>Tile &amp; Stone Fixing</h3><p>Adhesives and grouts for strong, long-lasting installations.</p></div><div class="card"><div class="icon">💧</div><h3>Waterproofing</h3><p>Protection for roofs, walls and damp-prone areas.</p></div><div class="card"><div class="icon">✨</div><h3>Tile and Stone Care</h3><p>Cleaning and care products that keep surfaces looking new.</p></div><div class="card"><div class="icon">🛠️</div><h3>Tools and Accessories</h3><p>Trowels, spacers, leveling clips and more for clean workmanship.</p></div></div>
@@ -236,24 +181,6 @@ footer a:hover{color:#fff}
     var t = c.cta || {}; txt('ctaTitle', t.title); txt('ctaText', t.text); btn('ctaBtn', t.btnText, t.btnLink);
   }
   fetch('/api/site', { cache: 'no-cache' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (d) { if (d && d.content) apply(d.content); }).catch(function () {});
-})();
-</script>
-<script>
-(function () {
-  var media = document.getElementById('banner'), hero = document.getElementById('home');
-  if (!media || !hero) return;
-  var ticking = false;
-  function update() {
-    ticking = false;
-    var span = media.offsetHeight;
-    var y = Math.max(0, window.pageYOffset);
-    var p = span > 0 ? Math.min(1, y / span) : 0;
-    media.style.setProperty('--overlay', (0.25 + 0.25 * p).toFixed(3));
-  }
-  function onScroll() { if (!ticking) { ticking = true; requestAnimationFrame(update); } }
-  window.addEventListener('scroll', onScroll, { passive: true });
-  window.addEventListener('resize', onScroll);
-  update();
 })();
 </script>
 </body>
