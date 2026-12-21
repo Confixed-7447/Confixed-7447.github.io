@@ -1525,7 +1525,7 @@ async function adminClaimAct({ request, env }) {
   return json({ error: 'action must be fulfil or reject.' }, 400);
 }
 
-const REWARD_HANDLERS = new Set([adminPaymentLog, adminStockList, adminStockSave, adminStockMove, adminInvoiceCreate, adminInvoiceList, adminInvoiceGet, adminInvoicePay, adminInvoiceVoid, adminDealerAccount, adminDealerCredit, adminLedger, handleGallery, adminGalleryGet, adminGallerySave, adminPaymentHistory, handleCashClaims, handleCashClaimCreate, adminCashClaimList, adminCashClaimAct, handleClaimCreate, handleMyClaims, adminPayoutClaimList, adminPayoutClaimAct, handleMyPayouts, adminPrizePayouts, adminPrizeSettle, adminCashPayouts, handleManualPayout, adminPayouts, adminPayoutDealer, adminReceiptCreate, adminReceipts, adminReceipt, adminReceiptCancel, handlePrize, adminBatchAct, adminDealerProfile, adminSeoGet, adminSeoSave, adminSeoReset, handleSite, adminSiteGet, adminSiteSave, adminSiteReset, adminList, adminOverview, adminBatches, adminEmailSend, adminEmailLog, handleCatalog, handleImage, adminSeed, adminUploadImage, adminReport, handleClaim, adminClaimsList, adminClaimAct, handleScan, handleSummary, handleRedeem, adminProductsList, adminProductSave,
+const REWARD_HANDLERS = new Set([adminInvoiceNumber, adminPaymentLog, adminStockList, adminStockSave, adminStockMove, adminInvoiceCreate, adminInvoiceList, adminInvoiceGet, adminInvoicePay, adminInvoiceVoid, adminDealerAccount, adminDealerCredit, adminLedger, handleGallery, adminGalleryGet, adminGallerySave, adminPaymentHistory, handleCashClaims, handleCashClaimCreate, adminCashClaimList, adminCashClaimAct, handleClaimCreate, handleMyClaims, adminPayoutClaimList, adminPayoutClaimAct, handleMyPayouts, adminPrizePayouts, adminPrizeSettle, adminCashPayouts, handleManualPayout, adminPayouts, adminPayoutDealer, adminReceiptCreate, adminReceipts, adminReceipt, adminReceiptCancel, handlePrize, adminBatchAct, adminDealerProfile, adminSeoGet, adminSeoSave, adminSeoReset, handleSite, adminSiteGet, adminSiteSave, adminSiteReset, adminList, adminOverview, adminBatches, adminEmailSend, adminEmailLog, handleCatalog, handleImage, adminSeed, adminUploadImage, adminReport, handleClaim, adminClaimsList, adminClaimAct, handleScan, handleSummary, handleRedeem, adminProductsList, adminProductSave,
   adminGenerate, adminRedemptionsList, adminRedemptionAct, adminMilestonesList, adminMilestoneSave]);
 
 // ---------- Landing page content (editable from the CMS module) ----------
@@ -1920,17 +1920,33 @@ async function adminInvoiceVoid({ request, env }) {
   const id = Number((await readJson(request) || {}).id);
   const inv = await env.DB.prepare('SELECT id, invoice_no, status, paid FROM invoices WHERE id = ?').bind(id).first();
   if (!inv) return json({ error: 'Bill not found.' }, 404);
-  if (inv.status === 'void') return json({ error: 'Already voided.' }, 409);
-  if (inv.paid > 0) return json({ error: 'A bill with payments cannot be voided.' }, 409);
+  if (inv.status === 'void') return json({ error: 'This bill is already cancelled.' }, 409);
   const lines = (await env.DB.prepare('SELECT item_id, qty FROM invoice_lines WHERE invoice_id = ?').bind(id).all()).results;
   const now = Date.now();
+  // cancelling a bill returns its stock; any money already received is shown as a refund due
   await env.DB.batch([
-    env.DB.prepare("UPDATE invoices SET status = 'void', updated_at = ? WHERE id = ? AND status IN ('unpaid','part') AND paid = 0").bind(now, id),
+    env.DB.prepare("UPDATE invoices SET status = 'void', updated_at = ? WHERE id = ? AND status != 'void'").bind(now, id),
     ...lines.flatMap((l) => [
       env.DB.prepare('UPDATE stock_items SET qty = qty + ? WHERE id = ?').bind(l.qty, l.item_id),
       env.DB.prepare("INSERT INTO stock_moves (item_id, change, reason, ref, created_at) VALUES (?, ?, 'void', ?, ?)").bind(l.item_id, l.qty, inv.invoice_no, now)]),
   ]);
-  return json({ success: true });
+  return json({ success: true, refundDue: r2(inv.paid) });
+}
+// POST /api/admin/invoices/number { id, invoiceNo }  -> edit the bill number (must stay unique)
+async function adminInvoiceNumber({ request, env }) {
+  if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
+  const b = (await readJson(request)) || {}, id = Number(b.id);
+  const no = clean(b.invoiceNo, 30).toUpperCase();
+  if (!Number.isInteger(id)) return json({ error: 'Bill not found.' }, 404);
+  if (!/^[A-Z0-9][A-Z0-9\-\/]{2,29}$/.test(no)) return json({ error: 'Use 3 to 30 letters, numbers, - or /.' }, 400);
+  const inv = await env.DB.prepare('SELECT invoice_no FROM invoices WHERE id = ?').bind(id).first();
+  if (!inv) return json({ error: 'Bill not found.' }, 404);
+  if (await env.DB.prepare('SELECT id FROM invoices WHERE invoice_no = ? AND id != ?').bind(no, id).first()) return json({ error: 'That bill number is already used.' }, 409);
+  await env.DB.batch([
+    env.DB.prepare('UPDATE invoices SET invoice_no = ?, updated_at = ? WHERE id = ?').bind(no, Date.now(), id),
+    env.DB.prepare('UPDATE stock_moves SET ref = ? WHERE ref = ?').bind(no, inv.invoice_no),
+  ]);
+  return json({ success: true, invoiceNo: no });
 }
 // GET /api/admin/dealer-account?id=  -> profile, credit, active orders, payments
 async function adminDealerAccount({ request, env }) {
@@ -2014,6 +2030,7 @@ async function handlePing({ env }) {
     billing: true,
     billingModules: true,
     paymentModes: Object.keys(PAY_MODES),
+    invoiceCancelAndRename: true,
     gallery: true,
     paymentHistory: true,
     claimMinInr: claimMinInr(env),
@@ -2054,6 +2071,7 @@ const ROUTES = {
   'GET /api/admin/invoice': adminInvoiceGet,
   'POST /api/admin/invoices/pay': adminInvoicePay,
   'POST /api/admin/invoices/void': adminInvoiceVoid,
+  'POST /api/admin/invoices/number': adminInvoiceNumber,
   'GET /api/admin/dealer-account': adminDealerAccount,
   'POST /api/admin/dealer-account': adminDealerCredit,
   'GET /api/admin/ledger': adminLedger,
