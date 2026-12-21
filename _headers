@@ -1,0 +1,11 @@
+/billing
+  Content-Type: text/html; charset=utf-8
+/billing/
+  Content-Type: text/html; charset=utf-8
+/billing/index.html
+  Content-Type: text/html; charset=utf-8
+/billing/manifest.webmanifest
+  Content-Type: application/manifest+json; charset=utf-8
+/billing/sw.js
+  Content-Type: text/javascript; charset=utf-8
+  Cache-Control: no-cache
