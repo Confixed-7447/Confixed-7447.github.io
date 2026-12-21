@@ -1525,7 +1525,7 @@ async function adminClaimAct({ request, env }) {
   return json({ error: 'action must be fulfil or reject.' }, 400);
 }
 
-const REWARD_HANDLERS = new Set([adminStockList, adminStockSave, adminStockMove, adminInvoiceCreate, adminInvoiceList, adminInvoiceGet, adminInvoicePay, adminInvoiceVoid, adminDealerAccount, adminDealerCredit, adminLedger, handleGallery, adminGalleryGet, adminGallerySave, adminPaymentHistory, handleCashClaims, handleCashClaimCreate, adminCashClaimList, adminCashClaimAct, handleClaimCreate, handleMyClaims, adminPayoutClaimList, adminPayoutClaimAct, handleMyPayouts, adminPrizePayouts, adminPrizeSettle, adminCashPayouts, handleManualPayout, adminPayouts, adminPayoutDealer, adminReceiptCreate, adminReceipts, adminReceipt, adminReceiptCancel, handlePrize, adminBatchAct, adminDealerProfile, adminSeoGet, adminSeoSave, adminSeoReset, handleSite, adminSiteGet, adminSiteSave, adminSiteReset, adminList, adminOverview, adminBatches, adminEmailSend, adminEmailLog, handleCatalog, handleImage, adminSeed, adminUploadImage, adminReport, handleClaim, adminClaimsList, adminClaimAct, handleScan, handleSummary, handleRedeem, adminProductsList, adminProductSave,
+const REWARD_HANDLERS = new Set([adminPaymentLog, adminStockList, adminStockSave, adminStockMove, adminInvoiceCreate, adminInvoiceList, adminInvoiceGet, adminInvoicePay, adminInvoiceVoid, adminDealerAccount, adminDealerCredit, adminLedger, handleGallery, adminGalleryGet, adminGallerySave, adminPaymentHistory, handleCashClaims, handleCashClaimCreate, adminCashClaimList, adminCashClaimAct, handleClaimCreate, handleMyClaims, adminPayoutClaimList, adminPayoutClaimAct, handleMyPayouts, adminPrizePayouts, adminPrizeSettle, adminCashPayouts, handleManualPayout, adminPayouts, adminPayoutDealer, adminReceiptCreate, adminReceipts, adminReceipt, adminReceiptCancel, handlePrize, adminBatchAct, adminDealerProfile, adminSeoGet, adminSeoSave, adminSeoReset, handleSite, adminSiteGet, adminSiteSave, adminSiteReset, adminList, adminOverview, adminBatches, adminEmailSend, adminEmailLog, handleCatalog, handleImage, adminSeed, adminUploadImage, adminReport, handleClaim, adminClaimsList, adminClaimAct, handleScan, handleSummary, handleRedeem, adminProductsList, adminProductSave,
   adminGenerate, adminRedemptionsList, adminRedemptionAct, adminMilestonesList, adminMilestoneSave]);
 
 // ---------- Landing page content (editable from the CMS module) ----------
@@ -1786,6 +1786,7 @@ async function adminGallerySave({ request, env }) {
 
 // ---------- Stock & billing (loyalty admin) ----------
 const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+const PAY_MODES = { cash: 'Cash', upi: 'UPI', bank: 'Bank transfer', cheque: 'Cheque', card: 'Card', other: 'Other' };
 const invNo = (d) => 'INV-' + d.getUTCFullYear() + String(d.getUTCMonth() + 1).padStart(2, '0');
 // GET /api/admin/stock
 async function adminStockList({ request, env }) {
@@ -1899,6 +1900,8 @@ async function adminInvoicePay({ request, env }) {
   if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
   const b = (await readJson(request)) || {}, id = Number(b.invoiceId), amount = r2(Number(b.amount));
   if (!Number.isInteger(id) || !(amount > 0)) return json({ error: 'Enter an amount greater than zero.' }, 400);
+  const mode = String(b.method || 'cash').toLowerCase();
+  if (!PAY_MODES[mode]) return json({ error: 'Choose a payment mode: cash, UPI, bank transfer, cheque, card or other.' }, 400);
   const inv = await env.DB.prepare("SELECT id, dealer_id, total, paid, status FROM invoices WHERE id = ?").bind(id).first();
   if (!inv || inv.status === 'void' || inv.status === 'paid') return json({ error: 'This bill cannot take a payment.' }, 400);
   if (amount > r2(inv.total - inv.paid)) return json({ error: `Only ₹${r2(inv.total - inv.paid)} is due on this bill.` }, 400);
@@ -1907,7 +1910,7 @@ async function adminInvoicePay({ request, env }) {
      WHERE id = ? AND status IN ('unpaid','part') AND total - paid >= ?`).bind(amount, amount, now, id, amount).run();
   if (!up.meta.changes) return json({ error: 'Payment could not be recorded. Please refresh and try again.' }, 409);
   await env.DB.prepare('INSERT INTO payments (invoice_id, dealer_id, amount, method, ref, created_at) VALUES (?, ?, ?, ?, ?, ?)')
-    .bind(id, inv.dealer_id, amount, clean(b.method, 20) || 'cash', clean(b.ref, 60) || null, now).run();
+    .bind(id, inv.dealer_id, amount, mode, clean(b.ref, 60) || null, now).run();
   return json({ success: true }, 201);
 }
 // POST /api/admin/invoices/void { id }  -> only bills with no payments; the stock is returned
@@ -1965,6 +1968,22 @@ async function adminLedger({ request, env }) {
   return json({ rows: results });
 }
 
+// GET /api/admin/payments?method=all|cash|upi|...&days=90&dealer=ALL|CF-XXXXXX   -> payment log with mode totals
+async function adminPaymentLog({ request, env }) {
+  if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
+  const sp = new URL(request.url).searchParams;
+  const m = sp.get('method') || 'all', days = Math.min(730, Math.max(1, Number(sp.get('days')) || 90));
+  const dl = clean(sp.get('dealer') || '', 20).toUpperCase() || null;
+  const since = Date.now() - days * 86400000;
+  const { results } = await env.DB.prepare(
+    `SELECT p.id, p.amount, p.method, p.ref, p.created_at, i.invoice_no, i.total AS bill_total, i.status AS bill_status, d.dealer_id, d.name, d.shop_name
+     FROM payments p JOIN invoices i ON i.id = p.invoice_id JOIN dealers d ON d.dealer_id = p.dealer_id
+     WHERE p.created_at >= ?1 AND (?2 = 'all' OR p.method = ?2) AND (?3 IS NULL OR p.dealer_id = ?3)
+     ORDER BY p.created_at DESC LIMIT 1000`).bind(since, m, dl).all();
+  const byMode = {};
+  results.forEach((p) => { byMode[p.method] = r2((byMode[p.method] || 0) + p.amount); });
+  return json({ payments: results, byMode, modes: PAY_MODES });
+}
 // ---------- Router ----------
 async function handlePing({ env }) {
   // Shows only true/false, never the secret values. Use it to check your setup.
@@ -1992,6 +2011,8 @@ async function handlePing({ env }) {
     payoutClaims: true,
     cashClaims: true,
     billing: true,
+    billingModules: true,
+    paymentModes: Object.keys(PAY_MODES),
     gallery: true,
     paymentHistory: true,
     claimMinInr: claimMinInr(env),
@@ -2035,6 +2056,7 @@ const ROUTES = {
   'GET /api/admin/dealer-account': adminDealerAccount,
   'POST /api/admin/dealer-account': adminDealerCredit,
   'GET /api/admin/ledger': adminLedger,
+  'GET /api/admin/payments': adminPaymentLog,
   'POST /api/admin/cash-claims': adminCashClaimAct,
   'GET /api/rewards/claims': handleMyClaims,
   'GET /api/admin/claim-payouts': adminPayoutClaimList,
