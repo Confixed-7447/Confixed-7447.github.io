@@ -6,7 +6,7 @@
 <link rel="apple-touch-icon" href="/1796315458319.png">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="robots" content="noindex, nofollow">
-<title>Billing &amp; Payments | ConFixed (v1)</title>
+<title>Loyalty &amp; Rewards | ConFixed (v18)</title>
 <style>
 :root{--teal:#009999;--teal-d:#007777;--black:#111;--bg:#f4f8f8;--red:#c0392b;--line:#e3eaea;--gray:#555}
 *{box-sizing:border-box;margin:0;padding:0}
@@ -125,19 +125,254 @@ window.P = (function () {
     view.innerHTML = ''; view.appendChild(el('h1', '', tb.label)); var c = el('div'); view.appendChild(c); tb.render(c); // fresh container per visit
   }
   function init(c) { cfg = c; token = sessionStorage.getItem(c.key) || ''; token ? start() : showLogin(); }
-  return { init: init, refresh: function () { if (view) route(); }, api: api, el: el, $: $, n: n, inr: inr, date: date, say: say, table: table, cards: cards, box: box, csv: csv, download: download, loadScript: loadScript };
+  return { init: init, api: api, el: el, $: $, n: n, inr: inr, date: date, say: say, table: table, cards: cards, box: box, csv: csv, download: download, loadScript: loadScript };
 })();
 ;
-// Billing & Payments module: bills, new invoice, payments log, stock, customer accounts, transactions.
+// Loyalty & Rewards module: Overview, Dealers, Coupons, Payouts & Receipts, Milestones & Claims, Expense Report, Reports.
 (function () {
   var el = P.el, $ = P.$;
   function sel(opts, val) { var s = el('select'); opts.forEach(function (o) { var x = el('option', '', o[1]); x.value = o[0]; s.appendChild(x); }); if (val) s.value = val; return s; }
   function field(label, node) { var d = el('div'); d.appendChild(el('label', '', label)); d.appendChild(node); return d; }
+  function input(ph, type) { var i = el('input'); if (ph) i.placeholder = ph; if (type) i.type = type; return i; }
   function btn(t, cls, fn) { var b = el('button', 'b ' + (cls || '') + ' sm', t); b.onclick = fn; return b; }
   function tag(t, cls) { return el('span', 'tag ' + (cls || ''), t); }
   function empty(l, t) { l.appendChild(el('p', '', t)); }
-  function billRefresh(k) { if (location.hash === '#' + k) P.refresh(); else location.hash = '#' + k; }
-  var MODES = { cash: 'Cash', upi: 'UPI', bank: 'Bank transfer', cheque: 'Cheque', card: 'Card', other: 'Other' };
+
+  // ---------- Overview ----------
+  async function overview(v) {
+    var r = await P.api('GET', '/api/admin/overview'); if (!r.ok) return v.appendChild(el('p', '', r.data.error || 'Could not load.'));
+    var d = r.data;
+    v.appendChild(P.cards([['Dealers', P.n(d.dealers.total)], ['Active dealers', P.n(d.dealers.active)], ['Waiting for approval', P.n(d.dealers.pending), d.dealers.pending > 0],
+      ['Coupons issued', P.n(d.coupons.total)], ['Coupons used', P.n(d.coupons.used)], ['Scans today', P.n(d.today.scans)], ['Points issued today', P.n(d.today.pts)],
+      ['Gift claims to deliver', P.n(d.pendingClaims), d.pendingClaims > 0]]));
+    var b = P.box('Go to'); [['Dealer management', '#dealers'], ['Coupons & batches', '#coupons'], ['Gift claims', '#milestones'], ['Payouts & receipts', '#receipts'], ['Reports', '#reports']].forEach(function (x) { var a = el('a', 'b', x[0]); a.href = x[1]; a.style.cssText = 'margin:0 .5rem .5rem 0'; b.appendChild(a); });
+    v.appendChild(b);
+  }
+
+  // ---------- Dealers ----------
+  function dealers(v) {
+    var st = sel([['all', 'All'], ['pending', 'Waiting for approval'], ['active', 'Active'], ['suspended', 'Suspended'], ['rejected', 'Rejected']], 'all'), q = input('Search name, phone, shop or ID'), go = el('button', 'b', 'Search');
+    var bar = el('div', 'bar'); bar.appendChild(field('Status', st)); bar.appendChild(field('Search', q)); bar.appendChild(go); v.appendChild(bar);
+    var pbox = el('div'); v.appendChild(pbox);
+    var box = P.box(), list = el('div'); box.appendChild(list); v.appendChild(box);
+    async function profile(d) {
+      var r = await P.api('GET', '/api/admin/dealer?id=' + encodeURIComponent(d.dealer_id)); pbox.innerHTML = ''; if (!r.ok) return P.say(r.data.error || 'Could not load the profile.', false);
+      var x = r.data, b = P.box('Profile: ' + x.dealer.shop_name + ' (' + x.dealer.dealer_id + ')');
+      b.appendChild(el('p', 'note', x.dealer.name + ' \u00B7 ' + x.dealer.phone + ' \u00B7 ' + x.dealer.address + ' \u00B7 ' + x.dealer.status));
+      b.appendChild(P.cards([['Cash distributed through this dealer', P.inr(x.cashDistributed.inr)], ['Cash prizes paid', P.n(x.cashDistributed.count)], ['Settled by receipts', P.inr(x.cashDistributed.settled || 0)], ['Waiting for settlement', P.inr(x.cashDistributed.pending || 0)], ['Points balance', P.n(x.balance)], ['Points earned (total)', P.n(x.lifetime)], ['Coupons scanned', P.n(x.couponsScanned)], ['Gift claims', P.n(x.giftClaims)]]));
+      b.appendChild(el('h2', '', 'Recent cash prizes paid'));
+      b.appendChild(x.recentPrizes.length ? P.table(['Paid on', 'Amount', 'Product', 'Batch', 'Code ends'], x.recentPrizes.map(function (z) { return [P.date(z.redeemed_at), P.inr(z.amount_inr), z.product, z.batch || '', z.code_hint]; }), 1) : el('p', '', 'No cash prizes paid through this dealer yet.'));
+      b.appendChild(el('h2', '', 'Recent points activity'));
+      b.appendChild(x.recentPoints.length ? P.table(['When', 'Type', 'Details', 'Points'], x.recentPoints.map(function (z) { return [P.date(z.created_at), z.type, z.note || '', (z.points > 0 ? '+' : '') + P.n(z.points)]; }), 3) : el('p', '', 'No points activity yet.'));
+      var cl = btn('Close profile', 'ghost', function () { pbox.innerHTML = ''; }); b.appendChild(cl); pbox.appendChild(b); b.scrollIntoView({ behavior: 'smooth' });
+    }
+    async function act(d, action) {
+      if ((action === 'reject' || action === 'suspend') && !confirm(action + ' ' + d.name + '?')) return;
+      var r = await P.api('POST', '/api/admin/dealers', { dealerId: d.dealer_id, action: action }); r.ok ? (P.say(d.name + ' is now ' + r.data.status, true), load()) : P.say(r.data.error || 'Failed', false);
+    }
+    async function load() {
+      var r = await P.api('GET', '/api/admin/dealers?status=' + st.value + '&q=' + encodeURIComponent(q.value)); list.innerHTML = '';
+      var a = r.data.dealers || []; if (!a.length) return empty(list, 'No dealers found.');
+      a.forEach(function (d) {
+        var row = el('div', 'row'), i = el('div'); i.appendChild(el('b', '', d.shop_name + ' \u2013 ' + d.name));
+        i.appendChild(el('small', '', d.phone + ' \u00B7 ' + d.dealer_id + ' \u00B7 registered ' + P.date(d.created_at)));
+        i.appendChild(el('small', '', d.address));
+        var t = el('small'); t.appendChild(tag(d.status, d.status === 'active' ? 'on' : d.status === 'pending' ? 'warn' : 'red')); t.appendChild(tag('Balance ' + P.n(d.balance) + ' pts')); t.appendChild(tag('Earned ' + P.n(d.lifetime) + ' pts')); t.appendChild(tag('Cash paid out ' + P.inr(d.cash_paid), d.cash_paid > 0 ? 'on' : '')); i.appendChild(t);
+        row.appendChild(i); var a2 = el('div', 'acts'); a2.appendChild(btn('Profile', 'dark', function () { profile(d); }));
+        if (d.status === 'pending') { a2.appendChild(btn('Approve', '', function () { act(d, 'approve'); })); a2.appendChild(btn('Reject', 'bad', function () { act(d, 'reject'); })); }
+        else if (d.status === 'active') { a2.appendChild(btn('Suspend', 'bad', function () { act(d, 'suspend'); })); var w = el('a', 'b sm', 'WhatsApp'); w.href = 'https://wa.me/91' + d.phone; w.target = '_blank'; a2.appendChild(w); }
+        else a2.appendChild(btn('Approve / Reactivate', '', function () { act(d, 'approve'); }));
+        row.appendChild(a2); list.appendChild(row);
+      });
+    }
+    go.onclick = load; q.onkeydown = function (e) { if (e.key === 'Enter') load(); }; st.onchange = load; load();
+  }
+
+  // ---------- Coupons ----------
+  var OUTDATED = 'The server software on your website is out of date and does not know this action yet. Upload the latest functions/api/[[path]].js and wait for the deployment to finish.';
+  async function coupons(v) {
+    var box = P.box('Create new coupons');
+    box.appendChild(el('p', '', 'Create, preview and download print-ready coupons in the coupon tool: 24 per A4 page, with a QR code for the dealer\u2019s points and a visible cash prize with a secret code for the contractor.'));
+    var plink = el('a', 'b', 'Open the coupon tool'); plink.href = '../coupon-print.html'; box.appendChild(plink); v.appendChild(box);
+    var bb = P.box('Coupon batches'), bl = el('div'); bb.appendChild(bl); v.appendChild(bb);
+    async function batches() {
+      var r = await P.api('GET', '/api/admin/batches'), a = r.data.batches || []; bl.innerHTML = '';
+      if (!a.length) return empty(bl, 'No coupons generated yet.');
+      a.forEach(function (x) {
+        var row = el('div', 'row'), i = el('div'); i.appendChild(el('b', '', x.batch + ' \u00B7 ' + x.product));
+        i.appendChild(el('small', '', P.date(x.created_at) + ' \u00B7 ' + P.n(x.total) + ' coupons \u00B7 ' + P.n(x.used) + ' scanned \u00B7 ' + P.n(x.total - x.used - x.voided) + ' unused' + (x.voided ? ' \u00B7 ' + P.n(x.voided) + ' voided' : '')));
+        i.appendChild(el('small', '', 'Cash prizes: ' + P.inr(x.prize_total) + ' printed \u00B7 ' + P.inr(x.prize_paid_inr) + ' paid (' + P.n(x.prizes_paid) + ')'));
+        row.appendChild(i); var a2 = el('div', 'acts');
+        a2.appendChild(btn('Delete batch', 'bad', function () { delBatch(x); })); a2.appendChild(btn('Void unused', 'dark', function () { voidBatch(x); }));
+        row.appendChild(a2); bl.appendChild(row);
+      });
+    }
+    async function delBatch(x) {
+      if (!confirm('Delete the whole batch "' + x.batch + '" (' + x.total + ' coupons, ' + P.inr(x.prize_total) + ' of printed prizes)?\n\nThe printed coupons of this batch will stop working. This cannot be undone. It is only possible while nothing in the batch has been used.')) return;
+      var r = await P.api('POST', '/api/admin/batches', { key: x.bkey, action: 'delete' }); r.ok ? (P.say('Batch deleted (' + r.data.deleted + ' coupons).', true), batches()) : P.say(r.status === 405 ? OUTDATED : (r.data.error || 'Failed'), false);
+    }
+    async function voidBatch(x) {
+      if (!confirm('Switch off all UNUSED coupons of batch "' + x.batch + '"? Coupons already scanned or paid stay as they are.')) return;
+      var r = await P.api('POST', '/api/admin/batches', { key: x.bkey, action: 'void' }); r.ok ? (P.say(r.data.voided + ' coupons voided.', true), batches()) : P.say(r.status === 405 ? OUTDATED : (r.data.error || 'Failed'), false);
+    }
+    batches();
+  }
+
+  // ---------- Milestones & gift claims ----------
+  function milestones(v) {
+    var cb = P.box('Gift claims'), st = sel([['pending', 'To deliver'], ['fulfilled', 'Delivered'], ['rejected', 'Rejected'], ['all', 'All']]), cl = el('div');
+    var bar = el('div', 'bar'); bar.appendChild(field('Show', st)); cb.appendChild(bar); cb.appendChild(cl); v.appendChild(cb);
+    async function act(x, action) {
+      var note = prompt(action === 'fulfil' ? 'Delivery note (optional):' : 'Reason (optional). Points will be refunded:'); if (note === null) return;
+      var r = await P.api('POST', '/api/admin/claims', { dealerId: x.dealer_id, milestoneId: x.milestone_id, action: action, note: note }); r.ok ? (P.say('Done.', true), claims()) : P.say(r.data.error || 'Failed', false);
+    }
+    async function claims() {
+      var r = await P.api('GET', '/api/admin/claims?status=' + st.value), a = r.data.claims || []; cl.innerHTML = '';
+      if (!a.length) return empty(cl, 'No claims here.');
+      a.forEach(function (x) {
+        var row = el('div', 'row'), i = el('div'); i.appendChild(el('b', '', x.title + ' \u00B7 ' + P.n(x.points) + ' pts'));
+        i.appendChild(el('small', '', x.shop_name + ' (' + x.name + ') \u00B7 ' + x.phone + ' \u00B7 ' + P.date(x.created_at) + (x.admin_note ? ' \u00B7 ' + x.admin_note : '')));
+        var t = el('small'); t.appendChild(tag(x.status, x.status === 'fulfilled' ? 'on' : x.status === 'rejected' ? 'red' : 'warn')); i.appendChild(t); row.appendChild(i);
+        if (x.status === 'pending') { var a2 = el('div', 'acts'); a2.appendChild(btn('Mark delivered', '', function () { act(x, 'fulfil'); })); a2.appendChild(btn('Reject', 'bad', function () { act(x, 'reject'); })); row.appendChild(a2); }
+        cl.appendChild(row);
+      });
+    }
+    st.onchange = claims; claims();
+    var mb = P.box('Milestones (rewards dealers can unlock)'), ml = el('div'); mb.appendChild(ml);
+    var pts = input('', 'number'), title = input('Gold Dealer Hamper'), desc = input(''), save = el('button', 'b', 'Save milestone');
+    var f = el('div', 'bar'); f.appendChild(field('Points needed', pts)); f.appendChild(field('Title', title)); f.appendChild(field('Description', desc)); f.appendChild(save); mb.appendChild(f); v.appendChild(mb);
+    async function ms() {
+      var r = await P.api('GET', '/api/admin/milestones'), a = r.data.milestones || []; ml.innerHTML = '';
+      a.forEach(function (m) { var row = el('div', 'row'), i = el('div'); i.appendChild(el('b', '', P.n(m.points) + ' pts \u00B7 ' + m.title)); i.appendChild(el('small', '', m.description || '')); row.appendChild(i);
+        var a2 = el('div', 'acts'); a2.appendChild(btn('Delete', 'bad', async function () { if (confirm('Delete this milestone?')) { await P.api('POST', '/api/admin/milestones', { action: 'delete', id: m.id }); ms(); } })); row.appendChild(a2); ml.appendChild(row); });
+      if (!a.length) empty(ml, 'No milestones yet.');
+    }
+    save.onclick = async function () { var r = await P.api('POST', '/api/admin/milestones', { points: Number(pts.value), title: title.value, description: desc.value }); r.ok ? (P.say('Saved.', true), ms()) : P.say(r.data.error || 'Failed', false); };
+    ms();
+  }
+
+  // ---------- Dealer cash claims: approve, keep waiting, or dismiss ----------
+  function claimsView(v) {
+    var st = sel([['pending', 'Waiting'], ['approved', 'Approved'], ['rejected', 'Dismissed'], ['all', 'All']], 'pending');
+    var bar = el('div', 'bar'); bar.appendChild(field('Show', st)); v.appendChild(bar);
+    var totals = el('div'); v.appendChild(totals);
+    var box = P.box(), list = el('div'); box.appendChild(list); v.appendChild(box);
+    async function act(x, action) {
+      var msg = action === 'approve' ? 'APPROVE the claim of ' + P.inr(x.amount_inr) + ' for ' + x.shop_name + '?\nOptional note. Cancel to stop.'
+        : action === 'wait' ? 'KEEP WAITING on the claim of ' + P.inr(x.amount_inr) + '?\nOptional note for your records. Cancel to stop.'
+        : 'DISMISS the claim of ' + P.inr(x.amount_inr) + ' for ' + x.shop_name + '?\nEnter the reason the dealer will see (required). Cancel to stop.';
+      var note = prompt(msg, x.note || ''); if (note === null) return;
+      if (action === 'dismiss' && note.trim().length < 3) return P.say('A reason is required to dismiss a claim.', false);
+      var r = await P.api('POST', '/api/admin/cash-claims', { id: x.id, action: action, note: note });
+      r.ok ? (P.say(action === 'approve' ? 'Claim approved.' : action === 'wait' ? 'Claim kept waiting.' : 'Claim dismissed.', true), load()) : P.say(r.data.error || 'Failed', false);
+    }
+    async function load() {
+      var r = await P.api('GET', '/api/admin/cash-claims?status=' + st.value), a = r.data.claims || [];
+      list.innerHTML = ''; totals.innerHTML = '';
+      var sum = function (k) { return a.filter(function (x) { return x.status === k; }).reduce(function (s, x) { return s + x.amount_inr; }, 0); };
+      totals.appendChild(P.cards([['Claims shown', P.n(a.length)], ['Waiting', P.inr(sum('pending')), sum('pending') > 0], ['Approved', P.inr(sum('approved'))], ['Dismissed', P.inr(sum('rejected'))]]));
+      if (!a.length) return empty(list, 'No claims here.');
+      a.forEach(function (x) {
+        var row = el('div', 'row'), i2 = el('div');
+        i2.appendChild(el('b', '', P.inr(x.amount_inr) + ' claimed \u00B7 ' + (x.shop_name || '') + ' (' + (x.name || '') + ')'));
+        i2.appendChild(el('small', '', x.dealer_id + ' \u00B7 ' + (x.phone || '') + ' \u00B7 ' + P.date(x.created_at)));
+        var t2 = el('small');
+        t2.appendChild(tag(x.status === 'pending' ? 'Waiting' : x.status === 'approved' ? 'Approved' : 'Dismissed', x.status === 'approved' ? 'on' : x.status === 'rejected' ? 'red' : 'warn'));
+        if (x.decided_at) t2.appendChild(tag(P.date(x.decided_at)));
+        if (x.note) t2.appendChild(tag(x.note));
+        i2.appendChild(t2); row.appendChild(i2);
+        if (x.status === 'pending') {
+          var a2 = el('div', 'acts');
+          a2.appendChild(btn('Approve', '', function () { act(x, 'approve'); }));
+          a2.appendChild(btn('Keep waiting', 'dark', function () { act(x, 'wait'); }));
+          a2.appendChild(btn('Dismiss', 'bad', function () { act(x, 'dismiss'); }));
+          row.appendChild(a2);
+        }
+        list.appendChild(row);
+      });
+    }
+    st.onchange = load; load();
+  }
+
+  // ---------- Payment History: approved payments to dealers, by month or year, filtered per dealer ----------
+  function paymentHistory(v) {
+    var now = new Date(Date.now() + 330 * 60000), per = sel([['month', 'Monthly'], ['year', 'Yearly']], 'month');
+    var mo = el('select'), yr = el('select'), dl = sel([['ALL', 'All dealers']], 'ALL');
+    var months = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+    months.forEach(function (m, i) { var o = el('option', '', m); o.value = i + 1; mo.appendChild(o); });
+    for (var y = now.getUTCFullYear() + 1; y >= 2024; y--) { var oy = el('option', '', String(y)); oy.value = y; yr.appendChild(oy); }
+    mo.value = now.getUTCMonth() + 1; yr.value = now.getUTCFullYear();
+    var bar = el('div', 'bar'); bar.appendChild(field('Period', per)); var moF = field('Month', mo); bar.appendChild(moF); bar.appendChild(field('Year', yr)); bar.appendChild(field('Dealer', dl));
+    var showB = el('button', 'b', 'Show'), pdfB = el('button', 'b dark', 'Download PDF'), csvB = el('button', 'b dark', 'Download CSV'); bar.appendChild(showB); bar.appendChild(pdfB); bar.appendChild(csvB);
+    v.appendChild(bar);
+    var totals = el('div'), listBox = P.box(), list = el('div'); listBox.appendChild(list); v.appendChild(totals); v.appendChild(listBox);
+    var current = null;
+    function syncPeriod() { moF.style.display = per.value === 'month' ? '' : 'none'; }
+    per.onchange = syncPeriod; syncPeriod();
+    P.api('GET', '/api/admin/dealers?status=all').then(function (r) { (r.data.dealers || []).forEach(function (d) { var o = el('option', '', d.shop_name + ' \u2013 ' + d.name + ' (' + d.dealer_id + ')'); o.value = d.dealer_id; dl.appendChild(o); }); });
+    function query() {
+      var q = '?period=' + per.value + '&dealer=' + encodeURIComponent(dl.value);
+      if (per.value === 'month') { var m = mo.value + ''; q += '&month=' + yr.value + '-' + (m.length < 2 ? '0' + m : m); } else q += '&year=' + yr.value;
+      return q;
+    }
+    async function show() {
+      var r = await P.api('GET', '/api/admin/payment-history' + query());
+      if (!r.ok) return P.say(r.data.error || 'Could not load the payments.', false);
+      current = r.data; var rows = current.rows, total = rows.reduce(function (s, x) { return s + x.amount_inr; }, 0);
+      totals.innerHTML = ''; list.innerHTML = '';
+      totals.appendChild(P.cards([['Payments', P.n(rows.length)], ['Total paid', P.inr(total)], ['Dealers paid', P.n(new Set(rows.map(function (x) { return x.dealer_id; })).size)]]));
+      if (!rows.length) return empty(list, 'No approved payments for this period.');
+      list.appendChild(P.table(['Paid on', 'Dealer ID', 'Dealer', 'Shop', 'Note', 'Amount'], rows.map(function (x) { return [P.date(x.decided_at), x.dealer_id, x.name, x.shop_name, x.note || '', P.inr(x.amount_inr)]; }), 5));
+    }
+    async function pdf() {
+      if (!current) await show();
+      if (!current || !current.rows.length) return P.say('Nothing to download for this period.', false);
+      await P.loadScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js');
+      await P.loadScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js');
+      var rows = current.rows, L = function (s) { return String(s == null ? '' : s).replace(/[^\x20-\x7E\u00A0-\u00FF]/g, '?'); };
+      var money = function (n) { return Number(n).toLocaleString('en-IN'); }, total = rows.reduce(function (s, x) { return s + x.amount_inr; }, 0);
+      var doc = new window.jspdf.jsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4' }), head = { fillColor: [0, 153, 153] };
+      var who = current.dealer ? L((rows[0] ? rows[0].shop_name : current.dealer) + ' (' + current.dealer + ')') : 'All dealers';
+      doc.setFontSize(15); doc.text(L('Payment History - ' + who), 40, 40);
+      doc.setFontSize(10); doc.text('Period: ' + (current.period === 'year' ? 'Year ' : 'Month ') + current.label + '  (approved payments to dealers)', 40, 58);
+      doc.setFontSize(8); doc.setTextColor(100); doc.text('Generated ' + new Date().toLocaleString('en-IN') + ' \u00B7 amounts in Rs.', 40, 72); doc.setTextColor(0);
+      doc.autoTable({ startY: 84, head: [['Payments', 'Total paid (Rs.)']], body: [[rows.length, money(total)]], headStyles: head, styles: { fontSize: 10 }, margin: { left: 40, right: 40 } });
+      var y = doc.lastAutoTable.finalY + 16;
+      if (!current.dealer) {
+        var per2 = {}; rows.forEach(function (x) { per2[x.dealer_id] = per2[x.dealer_id] || { name: x.name, shop: x.shop_name, n: 0, inr: 0 }; per2[x.dealer_id].n++; per2[x.dealer_id].inr += x.amount_inr; });
+        doc.autoTable({ startY: y, head: [['Dealer ID', 'Dealer', 'Shop', 'Payments', 'Total paid (Rs.)']], headStyles: head, styles: { fontSize: 9 }, margin: { left: 40, right: 40 },
+          body: Object.keys(per2).sort().map(function (k) { return [k, L(per2[k].name), L(per2[k].shop), per2[k].n, money(per2[k].inr)]; }) });
+        y = doc.lastAutoTable.finalY + 16;
+      }
+      doc.autoTable({ startY: y, head: [['Paid on', 'Dealer ID', 'Dealer', 'Shop', 'Note', 'Amount (Rs.)']], headStyles: head, styles: { fontSize: 8 }, margin: { left: 40, right: 40 },
+        body: rows.map(function (x) { return [new Date(x.decided_at).toLocaleDateString('en-IN'), x.dealer_id, L(x.name), L(x.shop_name), L(x.note || ''), money(x.amount_inr)]; }) });
+      var pages = doc.getNumberOfPages(); for (var i = 1; i <= pages; i++) { doc.setPage(i); doc.setFontSize(8); doc.text('ConFixed Buildochem \u00B7 page ' + i + ' of ' + pages, 40, doc.internal.pageSize.getHeight() - 20); }
+      doc.save('payment-history-' + (current.dealer || 'all') + '-' + current.label + '.pdf');
+    }
+    function csv() {
+      if (!current || !current.rows.length) return P.say('Nothing to download for this period.', false);
+      P.csv('payment-history-' + (current.dealer || 'all') + '-' + current.label + '.csv', [['paid_on', 'dealer_id', 'dealer', 'shop', 'phone', 'note', 'amount_inr']].concat(current.rows.map(function (x) { return [new Date(x.decided_at).toISOString(), x.dealer_id, x.name, x.shop_name, x.phone || '', x.note || '', x.amount_inr]; })));
+    }
+    showB.onclick = show; pdfB.onclick = pdf; csvB.onclick = csv;
+    show();
+  }
+
+  // ---------- Dealer Management: Dealers, Dealer Claims, Payment History ----------
+  function dealerManagement(v) {
+    var subs = [['dealers', 'Dealers'], ['claims', 'Dealer Claims'], ['history', 'Payment History']];
+    var cur = sessionStorage.getItem('cf_dm_sub') || 'claims';
+    var nav = el('div', 'tabs'); v.appendChild(nav);
+    var body = el('div'); v.appendChild(body);
+    function show(k) {
+      cur = k; sessionStorage.setItem('cf_dm_sub', k);
+      Array.prototype.forEach.call(nav.children, function (b) { b.className = 'b sm' + (b.getAttribute('data-k') === k ? '' : ' ghost'); });
+      body.innerHTML = '';
+      if (k === 'dealers') dealers(body); else if (k === 'claims') claimsView(body); else paymentHistory(body);
+    }
+    subs.forEach(function (s) { var b = el('button', 'b sm', s[1]); b.setAttribute('data-k', s[0]); b.onclick = function () { show(s[0]); }; nav.appendChild(b); });
+    show(cur);
+  }
+
   // ---------- Billing & Stock (stock, bills with print, dealer accounts, ledger) ----------
   function esc(v) { return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   function dealerSelect(allowAll) { var s = sel(allowAll ? [['ALL', 'All dealers']] : [['', 'Choose a dealer']], allowAll ? 'ALL' : ''); P.api('GET', '/api/admin/dealers?status=all').then(function (r) { (r.data.dealers || []).forEach(function (d) { var o = el('option', '', d.shop_name + ' \u2013 ' + d.name + ' (' + d.dealer_id + ')'); o.value = d.dealer_id; s.appendChild(o); }); }); return s; }
@@ -233,12 +468,11 @@ window.P = (function () {
         var t = el('small'); t.appendChild(tag(x.status === 'paid' ? 'Paid' : x.status === 'part' ? 'Part paid' : x.status === 'void' ? 'Void' : 'Unpaid', x.status === 'paid' ? 'on' : x.status === 'void' ? 'red' : 'warn'));
         t.appendChild(tag('Paid ' + P.inr(x.paid))); t.appendChild(tag('Due ' + P.inr(x.total - x.paid))); i.appendChild(t); row.appendChild(i);
         var a2 = el('div', 'acts');
-        a2.appendChild(btn('Preview', '', function () { printBill(x.id, true); }));
-        a2.appendChild(btn('Print', 'dark', function () { printBill(x.id, false); }));
+        a2.appendChild(btn('Print', 'dark', function () { printBill(x.id); }));
         if (x.status === 'unpaid' || x.status === 'part') {
           a2.appendChild(btn('Record payment', '', async function () {
             var amt = prompt('Amount received (\u20B9). Due: \u20B9' + (x.total - x.paid).toFixed(2), String((x.total - x.paid).toFixed(2))); if (amt === null) return;
-            var meth = prompt('Payment mode: cash, upi, bank, cheque, card or other', 'cash') || 'cash'; var ref = prompt('Reference (UPI ID, cheque no., etc.) (optional):', '') || '';
+            var meth = prompt('Method (cash, upi, cheque, bank):', 'cash') || 'cash'; var ref = prompt('Reference (optional):', '') || '';
             var r2b = await P.api('POST', '/api/admin/invoices/pay', { invoiceId: x.id, amount: Number(amt), method: meth, ref: ref });
             r2b.ok ? (P.say('Payment recorded.', true), load()) : P.say(r2b.data.error || 'Failed', false);
           }));
@@ -253,22 +487,21 @@ window.P = (function () {
     st.onchange = load; dl.onchange = load; load();
   }
 
-  function printCfg() { var d = { paper: 'A4', company: 'ConFixed Buildochem', address: '', gst: '', footer: 'Thank you for your business.', showPayments: true, showLogo: true }; try { return Object.assign(d, JSON.parse(localStorage.getItem('cf_print_cfg') || '{}')); } catch (e) { return d; } }
-  async function printBill(id, previewOnly) {
-    var cfg = printCfg(); var r = await P.api('GET', '/api/admin/invoice?id=' + id); if (!r.ok) return P.say(r.data.error || 'Could not load the bill.', false);
+  async function printBill(id) {
+    var r = await P.api('GET', '/api/admin/invoice?id=' + id); if (!r.ok) return P.say(r.data.error || 'Could not load the bill.', false);
     var b = r.data, inv = b.invoice, w = window.open('', '_blank');
     if (!w) return P.say('Allow pop-ups to print the bill.', false);
     var rows = b.lines.map(function (l, i) { return '<tr><td>' + (i + 1) + '</td><td>' + esc(l.description) + '</td><td class="n">' + l.qty + '</td><td class="n">' + Number(l.rate).toFixed(2) + '</td><td class="n">' + Number(l.amount).toFixed(2) + '</td></tr>'; }).join('');
-    var pays = !cfg.showPayments ? '' : b.payments.map(function (p) { return '<tr><td>' + new Date(p.created_at).toLocaleDateString('en-IN') + '</td><td>' + esc(p.method) + ' ' + esc(p.ref || '') + '</td><td class="n">' + Number(p.amount).toFixed(2) + '</td></tr>'; }).join('');
+    var pays = b.payments.map(function (p) { return '<tr><td>' + new Date(p.created_at).toLocaleDateString('en-IN') + '</td><td>' + esc(p.method) + ' ' + esc(p.ref || '') + '</td><td class="n">' + Number(p.amount).toFixed(2) + '</td></tr>'; }).join('');
     var due = (inv.total - inv.paid).toFixed(2);
     w.document.write('<!DOCTYPE html><html><head><meta charset="utf-8"><title>' + esc(inv.invoice_no) + '</title><style>' +
-      '@page{size:' + (cfg.paper === 'A5' ? 'A5' : 'A4') + ';margin:12mm}body{font-family:Arial,Helvetica,sans-serif;color:#111;margin:' + (cfg.paper === 'A5' ? '18px' : '32px') + ';font-size:' + (cfg.paper === 'A5' ? '11px' : '13px') + '}' +
+      'body{font-family:Arial,Helvetica,sans-serif;color:#111;margin:32px;font-size:13px}' +
       '.top{display:flex;justify-content:space-between;border-bottom:3px solid #009999;padding-bottom:12px}' +
       'h1{margin:0;font-size:22px}.brand{font-weight:800;font-size:20px}.brand span{color:#009999}' +
       'table{width:100%;border-collapse:collapse;margin-top:14px}th,td{border-bottom:1px solid #ddd;padding:7px 6px;text-align:left}th{background:#f1f5f5}.n{text-align:right}' +
       '.tot{margin-top:12px;width:300px;margin-left:auto}.tot td{border:0}.big{font-size:16px;font-weight:700}' +
       '.muted{color:#555}h3{margin:18px 0 4px;font-size:13px}@media print{body{margin:14mm}button{display:none}}</style></head><body>' +
-      '<div class="top"><div>' + (cfg.showLogo ? '<img src="/1796315458319.png" style="height:46px" alt=""><br>' : '<div class="brand"><span>CON</span>Fixed</div>') + '<div class="muted">' + esc(cfg.company) + '</div>' + (cfg.address ? '<div class="muted">' + esc(cfg.address) + '</div>' : '') + (cfg.gst ? '<div class="muted">GSTIN: ' + esc(cfg.gst) + '</div>' : '') + '</div>' +
+      '<div class="top"><div><div class="brand"><span>CON</span>Fixed</div><div class="muted">ConFixed Buildochem</div></div>' +
       '<div style="text-align:right"><h1>INVOICE</h1><div>' + esc(inv.invoice_no) + '</div><div class="muted">Date: ' + new Date(inv.created_at).toLocaleDateString('en-IN') + '</div>' +
       (inv.due_at ? '<div class="muted">Due: ' + new Date(inv.due_at).toLocaleDateString('en-IN') + '</div>' : '') + '</div></div>' +
       '<h3>Bill to</h3><div><b>' + esc(inv.shop_name) + '</b><div>' + esc(inv.name) + '</div><div>' + esc(inv.address || '') + '</div><div>' + esc(inv.phone || '') + ' \u00B7 ' + esc(inv.dealer_id) + '</div></div>' +
@@ -277,8 +510,8 @@ window.P = (function () {
       '<tr><td class="big">Total</td><td class="n big">\u20B9' + Number(inv.total).toFixed(2) + '</td></tr><tr><td>Paid</td><td class="n">' + Number(inv.paid).toFixed(2) + '</td></tr><tr><td class="big">Balance due</td><td class="n big">\u20B9' + due + '</td></tr></table>' +
       (pays ? '<h3>Payments</h3><table><thead><tr><th>Date</th><th>Method</th><th class="n">Amount (\u20B9)</th></tr></thead><tbody>' + pays + '</tbody></table>' : '') +
       (inv.note ? '<p class="muted">Note: ' + esc(inv.note) + '</p>' : '') +
-      '<p class="muted" style="margin-top:28px">' + esc(cfg.footer) + '</p>' +
-      (previewOnly ? '' : '<script>window.onload=function(){window.print()}<\/script>') + '</body></html>');
+      '<p class="muted" style="margin-top:28px">Thank you for your business.</p>' +
+      '<script>window.onload=function(){window.print()}<\/script></body></html>');
     w.document.close();
   }
 
@@ -323,69 +556,170 @@ window.P = (function () {
     days.onchange = load; load();
   }
 
-
-
-  // ---------- Payments log: every payment by mode ----------
-  async function paymentsView(v) {
-    var mode = sel([['all', 'All modes']].concat(Object.keys(MODES).map(function (k) { return [k, MODES[k]]; })), 'all');
-    var days = sel([['30', 'Last 30 days'], ['90', 'Last 90 days'], ['365', 'Last year']], '90');
-    var dl = sel([['ALL', 'All customers']], 'ALL');
-    P.api('GET', '/api/admin/dealers?status=all').then(function (r) { (r.data.dealers || []).forEach(function (d) { var o = el('option', '', d.shop_name + ' (' + d.dealer_id + ')'); o.value = d.dealer_id; dl.appendChild(o); }); });
-    var bar = el('div', 'bar'); bar.appendChild(field('Mode', mode)); bar.appendChild(field('Period', days)); bar.appendChild(field('Customer', dl)); v.appendChild(bar);
-    var totals = el('div'), box = P.box('Payments'), list = el('div'); box.appendChild(list); v.appendChild(totals); v.appendChild(box);
-    async function load() {
-      var r = await P.api('GET', '/api/admin/payments?method=' + mode.value + '&days=' + days.value + '&dealer=' + encodeURIComponent(dl.value));
-      if (!r.ok) return P.say(r.data.error || 'Could not load payments.', false);
-      var rows = r.data.payments || [], byMode = r.data.byMode || {};
-      totals.innerHTML = ''; list.innerHTML = '';
-      var cards = Object.keys(MODES).filter(function (k) { return byMode[k]; }).map(function (k) { return [MODES[k], P.inr(byMode[k])]; });
-      totals.appendChild(P.cards([['Payments received', P.n(rows.length)], ['Total received', P.inr(rows.reduce(function (s, x) { return s + x.amount; }, 0))]].concat(cards)));
-      if (!rows.length) return empty(list, 'No payments in this period.');
-      list.appendChild(P.table(['Received', 'Bill', 'Customer', 'Mode', 'Reference', 'Amount', 'Bill status'], rows.map(function (x) {
-        return [P.date(x.created_at), x.invoice_no, x.shop_name + ' (' + x.dealer_id + ')', MODES[x.method] || x.method, x.ref || '', P.inr(x.amount), x.bill_status];
-      }), 5));
+  async function billingTabLoad(v, sub) {
+    billRefresh = function (k) { v.innerHTML = ''; billingTabLoad(v, k); };
+    var nav = el('div', 'tabs'); v.appendChild(nav);
+    var body = el('div'); v.appendChild(body);
+    var subs = [['stock', 'Stock'], ['bills', 'Bills'], ['new', 'New bill'], ['accounts', 'Dealer accounts'], ['ledger', 'Transactions']];
+    var cur = sub || sessionStorage.getItem('cf_bill_sub') || 'stock';
+    var items = (await P.api('GET', '/api/admin/stock')).data.items || [];
+    function show(k) {
+      cur = k; sessionStorage.setItem('cf_bill_sub', k);
+      Array.prototype.forEach.call(nav.children, function (b) { b.className = 'b sm' + (b.getAttribute('data-k') === k ? '' : ' ghost'); });
+      body.innerHTML = '';
+      if (k === 'stock') stockView(body, items); else if (k === 'bills') billsList(body); else if (k === 'new') billingView(body, items);
+      else if (k === 'accounts') accountsView(body); else ledgerView(body);
     }
-    mode.onchange = load; days.onchange = load; dl.onchange = load; load();
+    subs.forEach(function (s) { var b = el('button', 'b sm', s[1]); b.setAttribute('data-k', s[0]); b.onclick = function () { show(s[0]); }; nav.appendChild(b); });
+    show(cur);
   }
+  function billingTab(v) { billingTabLoad(v); }
+  var billRefresh = function () {};
 
-  // ---------- Print settings (used by Print and Preview) ----------
-  function printSettings(v) {
-    var c = printCfg(), box = P.box('Print settings'), f = {};
-    f.paper = sel([['A4', 'A4'], ['A5', 'A5 (half sheet)']], c.paper);
-    f.company = el('input'); f.company.value = c.company;
-    f.address = el('input'); f.address.value = c.address; f.address.placeholder = 'Address and phone';
-    f.gst = el('input'); f.gst.value = c.gst; f.gst.placeholder = 'GSTIN (optional)';
-    f.footer = el('input'); f.footer.value = c.footer;
-    f.showPayments = el('input'); f.showPayments.type = 'checkbox'; f.showPayments.checked = !!c.showPayments;
-    f.showLogo = el('input'); f.showLogo.type = 'checkbox'; f.showLogo.checked = !!c.showLogo;
-    box.appendChild(field('Paper', f.paper)); box.appendChild(field('Company name', f.company)); box.appendChild(field('Address', f.address));
-    box.appendChild(field('GSTIN', f.gst)); box.appendChild(field('Footer note', f.footer));
-    var lab1 = el('label', ''); lab1.appendChild(f.showPayments); lab1.appendChild(document.createTextNode(' Show payment history on the bill'));
-    var lab2 = el('label', ''); lab2.appendChild(f.showLogo); lab2.appendChild(document.createTextNode(' Show ConFixed logo'));
-    box.appendChild(lab1); box.appendChild(lab2);
-    var save = el('button', 'b', 'Save print settings'); box.appendChild(save);
-    save.onclick = function () {
-      var cfg = { paper: f.paper.value, company: f.company.value, address: f.address.value, gst: f.gst.value, footer: f.footer.value, showPayments: f.showPayments.checked, showLogo: f.showLogo.checked };
-      localStorage.setItem('cf_print_cfg', JSON.stringify(cfg)); P.say('Print settings saved. They apply to new prints and previews.', true);
-    };
-    v.appendChild(box);
-  }
-
-  // ---------- Pages ----------
-  async function renderBills(v) { printSettings(v); billsList(v); }
-  async function renderNew(v) { var r = await P.api('GET', '/api/admin/stock'); billingView(v, r.data.items || []); }
-  async function renderStock(v) { var r = await P.api('GET', '/api/admin/stock'); stockView(v, r.data.items || []); }
-  function renderCustomers(v) { accountsView(v); }
-  function renderLedger(v) { ledgerView(v); }
-
-  P.init({ key: 'cf_billing', title: 'Billing & Payments', verify: '/api/admin/stock', tabs: [
-    { id: 'bills', label: 'Bills', render: renderBills },
-    { id: 'new', label: 'New invoice', render: renderNew },
-    { id: 'payments', label: 'Payments', render: paymentsView },
-    { id: 'stock', label: 'Stock', render: renderStock },
-    { id: 'customers', label: 'Customers', render: renderCustomers },
-    { id: 'ledger', label: 'Transactions', render: renderLedger }] });
+  window.LOYALTY = { key: 'cf_loyalty', title: 'Loyalty & Rewards', verify: '/api/admin/overview', tabs: [
+    { id: 'overview', label: 'Overview', render: overview },
+    { id: 'coupons', label: 'Coupons', render: coupons },
+    { id: 'milestones', label: 'Milestones & Claims', render: milestones },
+    { id: 'dealers', label: 'Dealer Management', render: dealerManagement },
+    { id: 'billing', label: 'Billing & Stock', render: billingTab },
+    { id: 'reports', label: 'Reports', render: function (v) { window.renderReports(v); } }] };
 })();
+;
+// Reports: daily / monthly / yearly, all dealers or one dealer, cash vs gift settlement, PDF + Excel + CSV downloads.
+(function () {
+  var el = P.el;
+  var XLSX_URL = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';
+  var PDF_URL = 'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js';
+  var AT_URL = 'https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js';
+  var PERIOD = { day: 'Daily', month: 'Monthly', year: 'Yearly' };
+
+  function nowIST() { return new Date(Date.now() + 330 * 60000).toISOString(); }
+  function bucketLabel(period, b) { return period === 'day' ? b + ':00' : b; }
+  function pct(a, b) { return b > 0 ? Math.round(a / b * 100) : 0; }
+
+  // Plain tables (numbers stay numbers so Excel can calculate with them)
+  function build(R) {
+    var T = R.totals, S = R.settlement, who = R.dealer ? (R.dealerName || '') + ' (' + R.dealer + ')' : 'All dealers';
+    var title = 'ConFixed Loyalty Report \u2013 ' + PERIOD[R.period] + ' \u2013 ' + R.date + ' \u2013 ' + who;
+    return {
+      title: title, file: 'confixed-' + R.period + '-' + R.date + (R.dealer ? '-' + R.dealer : ''),
+      summary: [['Active dealers', T.activeDealers], ['Coupons scanned', T.couponsScanned], ['Points earned', T.pointsEarned], ['Points redeemed', T.pointsRedeemed],
+        ['Money used - approved (INR)', T.moneyUsedInr], ['Money pending (INR)', T.moneyPendingInr], ['Gifts claimed', T.giftsClaimed], ['Points spent on gifts', T.giftPoints], ['Cash prizes paid via dealers (INR)', T.cashPrizesInr || 0]],
+      settleHead: ['Settlement', 'Requests', 'Points', 'Paid (INR)', 'Pending (INR)'],
+      settle: [['Cash paid to dealers', S.cash.requests, S.cash.points, S.cash.paidInr, S.cash.pendingInr], ['Gift (gift cards + milestone gifts)', S.gift.requests, S.gift.points, S.gift.paidInr, S.gift.pendingInr]]
+        .concat(Object.keys(R.redemptionsByType).map(function (k) { var x = R.redemptionsByType[k]; return ['  ' + k.replace('_', ' '), x.requests, x.points, x.paidInr, x.pendingInr]; })),
+      giftHead: ['Gift', 'Claimed', 'Delivered', 'Pending', 'Points'], gifts: R.gifts.map(function (g) { return [g.title, g.claimed, g.fulfilled, g.pending, g.points]; }),
+      trendHead: [R.period === 'day' ? 'Hour' : R.period === 'month' ? 'Date' : 'Month', 'Coupons scanned', 'Points earned', 'Points redeemed', 'Money paid (INR)'],
+      trend: R.series.map(function (x) { return [bucketLabel(R.period, x.bucket), x.scans, x.earned, x.redeemedPoints, x.paidInr]; }),
+      dealerHead: ['Dealer ID', 'Name', 'Shop', 'Phone', 'Coupons', 'Points earned', 'Points redeemed', 'Money used (INR)', 'Money pending (INR)', 'Gifts', 'Cash prizes via dealer (INR)'],
+      dealers: R.dealers.map(function (d) { return [d.dealerId, d.name, d.shop, d.phone, d.coupons, d.pointsEarned, d.pointsRedeemed, d.moneyUsedInr, d.moneyPendingInr, d.gifts, d.cashPrizesInr || 0]; })
+    };
+  }
+
+  async function toExcel(R) {
+    await P.loadScript(XLSX_URL);
+    var B = build(R), wb = XLSX.utils.book_new();
+    function add(name, aoa) { var ws = XLSX.utils.aoa_to_sheet(aoa); ws['!cols'] = aoa[0].map(function (_, i) { return { wch: Math.min(40, Math.max.apply(null, aoa.map(function (r) { return String(r[i] == null ? '' : r[i]).length; })) + 2) }; }); XLSX.utils.book_append_sheet(wb, ws, name); }
+    add('Summary', [[B.title], [], ['Metric', 'Value']].concat(B.summary));
+    add('Settlement', [B.settleHead].concat(B.settle)); add('Gifts', [B.giftHead].concat(B.gifts)); add('Trend', [B.trendHead].concat(B.trend)); add('Dealers', [B.dealerHead].concat(B.dealers));
+    XLSX.writeFile(wb, B.file + '.xlsx');
+  }
+
+  async function toPdf(R) {
+    await P.loadScript(PDF_URL); await P.loadScript(AT_URL);
+    var B = build(R), doc = new window.jspdf.jsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4' });
+    var L = function (s) { return String(s == null ? '' : s).replace(/[^\x20-\x7E\u00A0-\u00FF]/g, '?'); }; // built-in PDF fonts: Latin text only
+    var M = function (v) { return typeof v === 'number' ? v.toLocaleString('en-IN') : L(v); };
+    doc.setFontSize(15); doc.text(L(B.title), 40, 40); doc.setFontSize(9); doc.setTextColor(100); doc.text('Generated ' + new Date().toLocaleString('en-IN') + ' (amounts in Rs.)', 40, 56); doc.setTextColor(0);
+    var y = 70, head = { fillColor: [0, 153, 153] };
+    function sect(name, h, rows) { if (!rows.length) return; doc.autoTable({ startY: y, head: [h.map(L)], body: rows.map(function (r) { return r.map(M); }), headStyles: head, styles: { fontSize: 8.5 }, margin: { left: 40, right: 40 }, didDrawPage: function () {} }); y = doc.lastAutoTable.finalY + 16; }
+    doc.autoTable({ startY: y, head: [['Metric', 'Value']], body: B.summary.map(function (r) { return [L(r[0]), M(r[1])]; }), headStyles: head, styles: { fontSize: 9 }, margin: { left: 40, right: 40 }, tableWidth: 360 });
+    y = doc.lastAutoTable.finalY + 16;
+    sect('Settlement', B.settleHead, B.settle); sect('Gifts', B.giftHead, B.gifts); sect('Trend', B.trendHead, B.trend); sect('Dealers', B.dealerHead, B.dealers);
+    var pages = doc.getNumberOfPages(); for (var i = 1; i <= pages; i++) { doc.setPage(i); doc.setFontSize(8); doc.text('ConFixed Buildochem \u2013 page ' + i + ' of ' + pages, 40, doc.internal.pageSize.getHeight() - 20); }
+    doc.save(B.file + '.pdf');
+  }
+
+  function toCsv(R) { var B = build(R); P.csv(B.file + '.csv', [[B.title], [], B.dealerHead].concat(B.dealers)); }
+
+  function renderReports(v) {
+    var R = null;
+    var period = el('select'); Object.keys(PERIOD).forEach(function (k) { var o = el('option', '', PERIOD[k]); o.value = k; period.appendChild(o); }); period.value = 'month';
+    var date = el('input'), dealer = el('select'), go = el('button', 'b', 'Generate report');
+    var all = el('option', '', 'All dealers'); all.value = 'all'; dealer.appendChild(all);
+    function setDate() { var t = nowIST(), p = period.value; date.type = p === 'day' ? 'date' : p === 'month' ? 'month' : 'number'; date.value = t.slice(0, p === 'day' ? 10 : p === 'month' ? 7 : 4); if (p === 'year') { date.min = 2020; date.max = 2100; } }
+    function fld(l, n) { var d = el('div'); d.appendChild(el('label', '', l)); d.appendChild(n); return d; }
+    var bar = el('div', 'bar'); bar.appendChild(fld('Report type', period)); bar.appendChild(fld('Date', date)); bar.appendChild(fld('Dealer', dealer)); bar.appendChild(go); v.appendChild(bar);
+    var dl = el('div', 'bar no-print'); dl.style.display = 'none';
+    [['Download Excel', toExcel], ['Download PDF', toPdf], ['Download CSV', toCsv]].forEach(function (x) { var b = el('button', 'b dark', x[0]); b.onclick = async function () { b.disabled = true; try { await x[1](R); } catch (e) { P.say(e.message.indexOf('Could not load') === 0 ? 'Could not load the export library. Check your internet connection.' : 'Export failed: ' + e.message, false); } b.disabled = false; }; dl.appendChild(b); });
+    v.appendChild(dl); var out = el('div'); v.appendChild(out);
+    // ---- cash payment PDF (scanned cash prizes paid through dealers) ----
+    var cb = el('div', 'bar no-print'); cb.style.marginTop = '.6rem';
+    var cnote = el('span', 'note', 'Cash payments PDF (scanned cash prizes paid through dealers). Choose Monthly and a month first.');
+    var dlyB = el('button', 'b dark', 'Dealer monthly PDF'), allB = el('button', 'b dark', 'All dealers monthly PDF');
+    function month() { if (period.value !== 'month') throw new Error('Choose "Monthly" to export cash payments.'); return date.value; }
+    async function exportCash(dealerId) {
+      var mo = month(), r = await P.api('GET', '/api/admin/cash-payouts?month=' + mo + '&dealer=' + encodeURIComponent(dealerId));
+      if (!r.ok) throw new Error(r.data.error || 'Could not load the payments.');
+      await P.loadScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js');
+      await P.loadScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js');
+      var rows = r.data.rows || [], total = rows.reduce(function (s, x) { return s + x.amount_inr; }, 0);
+      var sumOf = function (k) { return rows.filter(function (x) { return x.settlement === k; }).reduce(function (s, x) { return s + x.amount_inr; }, 0); };
+      var who = dealerId === 'ALL' ? 'All dealers' : (rows[0] ? rows[0].name + ' (' + rows[0].dealer_id + ')' : dealerId);
+      var doc = new window.jspdf.jsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4' });
+      var L = function (s) { return String(s == null ? '' : s).replace(/[^\x20-\x7E\u00A0-\u00FF]/g, '?'); };
+      doc.setFontSize(15); doc.text(L('Loyalty Cash Payments - ' + mo + ' - ' + who), 40, 40);
+      doc.setFontSize(9); doc.setTextColor(100); doc.text('Generated ' + new Date().toLocaleString('en-IN') + ' (amounts in Rs.)', 40, 56); doc.setTextColor(0);
+      doc.autoTable({ startY: 70, head: [['Cash payouts', 'Total paid in cash (Rs.)']], body: [[rows.length, total.toLocaleString('en-IN')]], headStyles: { fillColor: [0, 153, 153] }, styles: { fontSize: 10 }, margin: { left: 40, right: 40 } });
+      var y = doc.lastAutoTable.finalY + 16;
+      if (dealerId === 'ALL') {
+        var per = {}; rows.forEach(function (x) { var k = x.dealer_id; per[k] = per[k] || { name: x.name, shop: x.shop_name, n: 0, inr: 0 }; per[k].n++; per[k].inr += x.amount_inr; });
+        var body = Object.keys(per).map(function (k) { return [k, L(per[k].name), L(per[k].shop), per[k].n, per[k].inr.toLocaleString('en-IN')]; });
+        doc.autoTable({ startY: y, head: [['Dealer ID', 'Name', 'Shop', 'Prizes', 'Amount (Rs.)']], body: body, headStyles: { fillColor: [0, 153, 153] }, styles: { fontSize: 9 }, margin: { left: 40, right: 40 } });
+        y = doc.lastAutoTable.finalY + 16;
+      }
+      doc.autoTable({ startY: y, head: [['Date', 'Dealer ID', 'Dealer', 'Shop', 'Reference', 'Product', 'Batch', 'Settlement', 'Amount (Rs.)']],
+        body: rows.map(function (x) { return [new Date(x.redeemed_at).toLocaleString('en-IN'), x.dealer_id, L(x.name), L(x.shop_name), L(x.contractor_ref || ''), L(x.product), L(x.batch), x.settlement === 'cash' ? 'Paid in cash' : 'Awaiting payment', x.amount_inr.toLocaleString('en-IN')]; }),
+        headStyles: { fillColor: [0, 153, 153] }, styles: { fontSize: 8 }, margin: { left: 40, right: 40 } });
+      var pages = doc.getNumberOfPages(); for (var i = 1; i <= pages; i++) { doc.setPage(i); doc.setFontSize(8); doc.text('ConFixed Buildochem - page ' + i + ' of ' + pages, 40, doc.internal.pageSize.getHeight() - 20); }
+      doc.save('cash-payments-' + mo + '-' + (dealerId === 'ALL' ? 'all-dealers' : dealerId) + '.pdf');
+      P.say('PDF ready: ' + rows.length + ' payment(s).', true);
+    }
+    dlyB.onclick = async function () { try { if (!dealer.value || dealer.value === 'all') return P.say('Choose one dealer in the Dealer box first.', false); await exportCash(dealer.value); } catch (e) { P.say(e.message, false); } };
+    allB.onclick = async function () { try { await exportCash('ALL'); } catch (e) { P.say(e.message, false); } };
+    cb.appendChild(cnote); cb.appendChild(dlyB); cb.appendChild(allB); v.appendChild(cb);
+    period.onchange = setDate; setDate();
+    P.api('GET', '/api/admin/dealers?status=all').then(function (r) { (r.data.dealers || []).forEach(function (d) { var o = el('option', '', d.name + ' \u2013 ' + d.shop_name + ' (' + d.dealer_id + ')'); o.value = d.dealer_id; dealer.appendChild(o); }); });
+
+    go.onclick = async function () {
+      var r = await P.api('GET', '/api/admin/report?period=' + period.value + '&date=' + encodeURIComponent(date.value) + '&dealer=' + encodeURIComponent(dealer.value));
+      if (!r.ok) return P.say(r.data.error || 'Could not load report.', false);
+      R = r.data; out.innerHTML = ''; dl.style.display = 'flex'; var T = R.totals, S = R.settlement;
+      var head = P.box(); head.appendChild(el('b', '', PERIOD[R.period] + ' report \u2013 ' + R.date + ' \u2013 ' + (R.dealer ? (R.dealerName || '') + ' (' + R.dealer + ')' : 'All dealers'))); out.appendChild(head);
+      out.appendChild(P.cards([['Active dealers', P.n(T.activeDealers)], ['Coupons scanned', P.n(T.couponsScanned)], ['Points earned', P.n(T.pointsEarned)], ['Points redeemed', P.n(T.pointsRedeemed)],
+        ['Money used (approved)', P.inr(T.moneyUsedInr)], ['Money pending', P.inr(T.moneyPendingInr), T.moneyPendingInr > 0], ['Gifts claimed', P.n(T.giftsClaimed)], ['Points on gifts', P.n(T.giftPoints)], ['Cash prizes paid via dealers', P.inr(T.cashPrizesInr || 0)]]));
+      // cash vs gift
+      var tot = S.cash.points + S.gift.points, two = el('div', 'two');
+      [['Cash settlement', 'Cash paid to dealers', S.cash, false], ['Gift settlement', 'Gift cards + milestone gifts', S.gift, true]].forEach(function (x) {
+        var b = P.box(x[0]), s = x[2]; b.appendChild(el('small', '', x[1]));
+        var sh = el('div', 'share'), i = el('i'); i.style.width = pct(s.points, tot) + '%'; sh.appendChild(i); b.appendChild(sh);
+        b.appendChild(el('p', '', pct(s.points, tot) + '% of redeemed points (' + P.n(s.points) + ')'));
+        b.appendChild(el('p', '', 'Requests: ' + P.n(s.requests))); b.appendChild(el('p', '', 'Paid: ' + P.inr(s.paidInr) + ' \u00B7 Pending: ' + P.inr(s.pendingInr)));
+        if (x[3]) b.appendChild(el('p', 'note', 'Milestone gifts are counted in requests and points; they have no rupee value.')); two.appendChild(b);
+      }); out.appendChild(two);
+      var B = build(R), tb = P.box('Settlement by type'); tb.appendChild(P.table(B.settleHead, B.settle.map(function (r) { return [r[0], P.n(r[1]), P.n(r[2]), P.inr(r[3]), P.inr(r[4])]; }), 1)); out.appendChild(tb);
+      var gb = P.box('Gifts claimed'); gb.appendChild(B.gifts.length ? P.table(B.giftHead, B.gifts.map(function (r) { return [r[0], P.n(r[1]), P.n(r[2]), P.n(r[3]), P.n(r[4])]; }), 1) : el('p', '', 'No gifts claimed in this period.')); out.appendChild(gb);
+      var rb = P.box('Trend'); rb.appendChild(B.trend.length ? P.table(B.trendHead, B.trend.map(function (r) { return [r[0], P.n(r[1]), P.n(r[2]), P.n(r[3]), P.inr(r[4])]; }), 1) : el('p', '', 'No activity in this period.')); out.appendChild(rb);
+      var db = P.box('Dealer-wise'); db.appendChild(B.dealers.length ? P.table(B.dealerHead, B.dealers.map(function (r) { return [r[0], r[1], r[2], r[3], P.n(r[4]), P.n(r[5]), P.n(r[6]), P.inr(r[7]), P.inr(r[8]), P.n(r[9]), P.inr(r[10])]; }), 4) : el('p', '', 'No dealer activity in this period.')); out.appendChild(db);
+      out.appendChild(el('p', 'note no-print', 'Periods follow Indian time. Redemptions and gifts are counted on the day they were requested; rejected ones are excluded because their points were refunded. PDF files use plain Latin text, so non-English names may show as "?"; Excel keeps all characters.'));
+    };
+    go.onclick();
+  }
+  window.renderReports = renderReports;
+  renderReports.build = build; // exposed for testing
+})();
+;
+P.init(window.LOYALTY);
 </script>
 </body>
 </html>
