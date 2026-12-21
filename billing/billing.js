@@ -56,7 +56,9 @@
     var addLine = el('button', 'b ghost sm', '+ Add item'); box.appendChild(addLine);
     var bar = el('div', 'bar'); bar.appendChild(field('GST %', tax)); bar.appendChild(field('Due in (days)', due)); bar.appendChild(field('Note', note)); box.appendChild(bar);
     var tot = el('p', 'note', ''); box.appendChild(tot);
-    var create = el('button', 'b', 'Create bill'); box.appendChild(create); v.appendChild(box);
+    var pChk = el('input'); pChk.type = 'checkbox'; pChk.checked = true; var pLab = el('label', ''); pLab.appendChild(pChk); pLab.appendChild(document.createTextNode(' Print the bill after creating it'));
+    var create = el('button', 'b', 'Create bill'); var prevNew = el('button', 'b ghost', 'Create and preview'); box.appendChild(pLab); box.appendChild(create); box.appendChild(prevNew); v.appendChild(box);
+    prevNew.onclick = function () { previewAfter = true; send(false); };
     function drawLines() {
       lineBox.innerHTML = '';
       lines.forEach(function (ln, i) {
@@ -76,13 +78,14 @@
     }
     tax.oninput = recalc;
     addLine.onclick = function () { lines.push({ itemId: items[0] ? String(items[0].id) : '', qty: '', rate: null }); drawLines(); };
+    var previewAfter = false;
     async function send(over) {
       var body = { dealerId: dl.value, taxPct: Number(tax.value) || 0, dueDays: Number(due.value) || 0, note: note.value, overrideCredit: !!over,
         lines: lines.filter(function (l) { return Number(l.qty) > 0; }).map(function (l) { return { itemId: Number(l.itemId), qty: Number(l.qty), rate: l.rate === null || l.rate === '' ? undefined : Number(l.rate) }; }) };
       if (!body.dealerId) return P.say('Choose a dealer.', false);
       if (!body.lines.length) return P.say('Add at least one item with a quantity.', false);
       var r = await P.api('POST', '/api/admin/invoices', body);
-      if (r.ok) { P.say('Bill ' + r.data.invoiceNo + ' created for \u20B9' + r.data.total + '.', true); billRefresh('bills'); return; }
+      if (r.ok) { P.say('Bill ' + r.data.invoiceNo + ' created for \u20B9' + r.data.total + '.', true); if (r.data.id && (pChk.checked || previewAfter)) printBill(r.data.id, previewAfter); previewAfter = false; billRefresh('bills'); return; }
       if (r.data.creditExceeded && !over && confirm(r.data.error + '\n\nCreate the bill anyway (override the credit limit)?')) return send(true);
       P.say(r.data.error || 'Could not create the bill.', false);
     }
@@ -141,7 +144,7 @@
       'table{width:100%;border-collapse:collapse;margin-top:14px}th,td{border-bottom:1px solid #ddd;padding:7px 6px;text-align:left}th{background:#f1f5f5}.n{text-align:right}' +
       '.tot{margin-top:12px;width:300px;margin-left:auto}.tot td{border:0}.big{font-size:16px;font-weight:700}' +
       '.muted{color:#555}h3{margin:18px 0 4px;font-size:13px}@media print{body{margin:14mm}button{display:none}}</style></head><body>' +
-      '<div class="top"><div>' + (cfg.showLogo ? '<img src="/1796315458319.png" style="height:46px" alt=""><br>' : '<div class="brand"><span>CON</span>Fixed</div>') + '<div class="muted">' + esc(cfg.company) + '</div>' + (cfg.address ? '<div class="muted">' + esc(cfg.address) + '</div>' : '') + (cfg.gst ? '<div class="muted">GSTIN: ' + esc(cfg.gst) + '</div>' : '') + '</div>' +
+      '<div class="top"><div>' + (cfg.showLogo ? '<img src="/file_000000000f1882128d5e4441aa72ca8b.png" style="height:46px" alt=""><br>' : '<div class="brand"><span>CON</span>Fixed</div>') + '<div class="muted">' + esc(cfg.company) + '</div>' + (cfg.address ? '<div class="muted">' + esc(cfg.address) + '</div>' : '') + (cfg.gst ? '<div class="muted">GSTIN: ' + esc(cfg.gst) + '</div>' : '') + '</div>' +
       '<div style="text-align:right"><h1>INVOICE</h1><div>' + esc(inv.invoice_no) + '</div><div class="muted">Date: ' + new Date(inv.created_at).toLocaleDateString('en-IN') + '</div>' +
       (inv.due_at ? '<div class="muted">Due: ' + new Date(inv.due_at).toLocaleDateString('en-IN') + '</div>' : '') + '</div></div>' +
       '<h3>Bill to</h3><div><b>' + esc(inv.shop_name) + '</b><div>' + esc(inv.name) + '</div><div>' + esc(inv.address || '') + '</div><div>' + esc(inv.phone || '') + ' \u00B7 ' + esc(inv.dealer_id) + '</div></div>' +
@@ -150,7 +153,7 @@
       '<tr><td class="big">Total</td><td class="n big">\u20B9' + Number(inv.total).toFixed(2) + '</td></tr><tr><td>Paid</td><td class="n">' + Number(inv.paid).toFixed(2) + '</td></tr><tr><td class="big">Balance due</td><td class="n big">\u20B9' + due + '</td></tr></table>' +
       (pays ? '<h3>Payments</h3><table><thead><tr><th>Date</th><th>Method</th><th class="n">Amount (\u20B9)</th></tr></thead><tbody>' + pays + '</tbody></table>' : '') +
       (inv.note ? '<p class="muted">Note: ' + esc(inv.note) + '</p>' : '') +
-      '<p class="muted" style="margin-top:28px">' + esc(cfg.footer) + '</p>' +
+      '<p class="muted" style="margin-top:28px">' + esc(cfg.footer) + '</p><p class="muted" style="font-size:11px">This is an auto-generated bill. No signature is required.</p>' +
       '</body></html>');
     if (previewOnly) { w.document.open(); w.document.write(docHtml); w.document.close(); return; }
     // Print: a hidden frame holds the bill and only that frame is printed.
@@ -166,6 +169,38 @@
 
   }
 
+// ---------- Dealer statement: bills (out) and payments received (in), with running balance ----------
+  async function printStatement(dealerId, previewOnly) {
+    var w = previewOnly ? window.open('', '_blank') : null;
+    if (previewOnly && !w) return P.say('Allow pop-ups to preview the statement.', false);
+    var r = await P.api('GET', '/api/admin/dealer-account?id=' + encodeURIComponent(dealerId));
+    if (!r.ok) { if (w) w.close(); return P.say(r.data.error || 'Could not load the statement.', false); }
+    var a = r.data, d = a.dealer, cfg = printCfg();
+    var ev = [];
+    a.invoices.forEach(function (x) { if (x.status !== 'void') ev.push({ t: x.created_at, what: 'Bill ' + x.invoice_no, billed: x.total, received: 0 }); });
+    a.payments.forEach(function (x) { ev.push({ t: x.created_at, what: 'Payment received (' + (x.method || 'cash') + (x.invoice_no ? ', ' + x.invoice_no : '') + ')', billed: 0, received: x.amount }); });
+    ev.sort(function (p1, p2) { return p1.t - p2.t; });
+    var run = 0, billedSum = 0, recvSum = 0;
+    var rows = ev.map(function (e) { run += e.billed - e.received; billedSum += e.billed; recvSum += e.received; return '<tr><td>' + new Date(e.t).toLocaleDateString('en-IN') + '</td><td>' + esc(e.what) + '</td><td class="n">' + (e.billed ? e.billed.toFixed(2) : '') + '</td><td class="n">' + (e.received ? e.received.toFixed(2) : '') + '</td><td class="n">' + run.toFixed(2) + '</td></tr>'; }).join('');
+    var html = ('<!DOCTYPE html><html><head><meta charset="utf-8"><title>Statement ' + esc(d.dealer_id) + '</title><style>' +
+      '@page{size:' + (cfg.paper === 'A5' ? 'A5' : 'A4') + ';margin:12mm}body{font-family:Arial,Helvetica,sans-serif;color:#111;margin:24px;font-size:12px}' +
+      '.top{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:3px solid #009999;padding-bottom:10px}' +
+      'table{width:100%;border-collapse:collapse;margin-top:14px}th,td{border-bottom:1px solid #ddd;padding:6px;text-align:left}th{background:#f1f5f5}.n{text-align:right}' +
+      '.sum{display:flex;gap:18px;margin-top:14px}.sum div{border:1px solid #ddd;padding:8px 12px;border-radius:6px}.muted{color:#555}' +
+      '</style></head><body><div class="top"><div><img src="/file_000000000f1882128d5e4441aa72ca8b.png" style="height:52px" alt="ConFixed"><div class="muted">' + esc(cfg.company) + '</div></div>' +
+      '<div style="text-align:right"><h2 style="margin:0">Account statement</h2><div class="muted">As on ' + new Date().toLocaleDateString('en-IN') + '</div></div></div>' +
+      '<div style="margin-top:12px"><b>' + esc(d.shop_name) + '</b><div>' + esc(d.name) + ' \u00B7 ' + esc(d.phone) + ' \u00B7 ' + esc(d.dealer_id) + '</div><div>' + esc(d.address || '') + '</div></div>' +
+      '<table><thead><tr><th>Date</th><th>Details</th><th class="n">Bill (Out, Rs.)</th><th class="n">Received (In, Rs.)</th><th class="n">Balance (Rs.)</th></tr></thead><tbody>' + rows + '</tbody></table>' +
+      '<div class="sum"><div>Total billed: <b>Rs. ' + billedSum.toFixed(2) + '</b></div><div>Total received: <b>Rs. ' + recvSum.toFixed(2) + '</b></div><div>Balance due: <b>Rs. ' + (billedSum - recvSum).toFixed(2) + '</b></div></div>' +
+      '<p class="muted" style="margin-top:24px">This is an auto-generated statement. No signature is required.</p></body></html>');
+    if (previewOnly) { w.document.open(); w.document.write(html); w.document.close(); return; }
+    var frame = document.createElement('iframe');
+    frame.style.cssText = 'position:fixed;right:0;bottom:0;width:1px;height:1px;border:0;opacity:0';
+    document.body.appendChild(frame);
+    frame.contentDocument.open(); frame.contentDocument.write(html); frame.contentDocument.close();
+    setTimeout(function () { try { frame.contentWindow.focus(); frame.contentWindow.print(); } catch (e) { P.say('Printing did not start. Use Preview, then print from there.', false); } setTimeout(function () { frame.remove(); }, 4000); }, 500);
+  }
+
   async function accountsView(v) {
     var dl = dealerSelect(false), out = el('div');
     v.appendChild(field('Dealer', dl)); v.appendChild(out);
@@ -178,7 +213,7 @@
       var setL = el('button', 'b', 'Save credit limit');
       setL.onclick = async function () { var r2c = await P.api('POST', '/api/admin/dealer-account', { dealerId: d.dealer_id, creditLimit: Number(limitIn.value) }); r2c.ok ? (P.say('Credit limit saved.', true), show()) : P.say(r2c.data.error || 'Failed', false); };
       var cb = P.box('Credit'); cb.appendChild(P.cards([['Credit limit', d.credit_limit > 0 ? P.inr(d.credit_limit) : 'No limit'], ['Outstanding', P.inr(a.outstanding), a.outstanding > 0], ['Available credit', d.credit_limit > 0 ? P.inr(a.available) : '\u2013']]));
-      cb.appendChild(field('Credit limit (\u20B9)', limitIn)); cb.appendChild(setL); out.appendChild(cb);
+      cb.appendChild(field('Credit limit (\u20B9)', limitIn)); cb.appendChild(setL); var stB = el('button', 'b dark', 'Print statement'), stP = el('button', 'b ghost', 'Preview statement'); stB.onclick = function () { printStatement(d.dealer_id, false); }; stP.onclick = function () { printStatement(d.dealer_id, true); }; cb.appendChild(stB); cb.appendChild(stP); out.appendChild(cb);
       var ab = P.box('Active orders (unpaid bills)'); if (!a.activeOrders.length) ab.appendChild(el('p', 'note', 'No active orders.'));
       else ab.appendChild(P.table(['Bill', 'Date', 'Total', 'Paid', 'Due'], a.activeOrders.map(function (x) { return [x.invoice_no, P.date(x.created_at), P.inr(x.total), P.inr(x.paid), P.inr(x.total - x.paid)]; }), 2));
       out.appendChild(ab);
