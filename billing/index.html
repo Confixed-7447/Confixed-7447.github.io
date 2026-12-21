@@ -157,11 +157,13 @@ input,select{width:100%;padding:12px;border:1px solid #cfdcdc;border-radius:12px
     var r = await api('GET', '/api/admin/invoices?status=' + st.filter + '&dealer=ALL'); st.bills = r.data.invoices || [];
     if (!st.bills.length) c.appendChild(h('p', 'muted empty', 'No bills here. Tap + New bill to create one.'));
     st.bills.forEach(function (x) {
-      var due = x.total - x.paid, card = h('button', 'card'); card.onclick = function () { billSheet(x); };
+      var due = x.total - x.paid, card = h('div', 'card'); card.onclick = function () { billSheet(x); };
       var top = h('div', 'row'); top.appendChild(h('b', '', x.shop_name)); top.appendChild(h('b', 'amt', money(x.total))); card.appendChild(top);
       var mid = h('div', 'row muted'); mid.appendChild(h('span', '', x.invoice_no + ' \u00B7 ' + day(x.created_at))); mid.appendChild(h('span', '', 'Due ' + money(due))); card.appendChild(mid);
       var stt = x.status === 'paid' ? ['Paid', 'ok'] : x.status === 'part' ? ['Part paid', 'warn'] : x.status === 'void' ? ['Void', 'bad'] : ['Unpaid', 'bad'];
-      card.appendChild(h('span', 'status ' + stt[1], stt[0])); c.appendChild(card);
+      card.appendChild(h('span', 'status ' + stt[1], stt[0]));
+      if (due > 0 && x.status !== 'void') { var rp = h('button', 'primary small', 'Receive payment'); rp.onclick = function (e) { e.stopPropagation(); paySheet(x); }; card.appendChild(rp); }
+      c.appendChild(card);
     });
     return c;
   }
@@ -175,11 +177,14 @@ input,select{width:100%;padding:12px;border:1px solid #cfdcdc;border-radius:12px
     var pt = h('button', 'ghost', 'Print'); pt.onclick = function () { printBill(x.id, false); };
     var sh = h('button', 'ghost', 'Share'); sh.onclick = function () { shareBill(x); };
     acts.appendChild(pr); acts.appendChild(pt); acts.appendChild(sh); body.appendChild(acts); body.appendChild(pay);
-    var voidB = h('button', 'danger', 'Void bill'); voidB.disabled = x.paid > 0 || x.status === 'void';
+    var numIn = h('input'); numIn.value = x.invoice_no; body.appendChild(h('p', 'label', 'Invoice number')); body.appendChild(numIn);
+    var numB = h('button', 'ghost', 'Save invoice number'); numB.onclick = async function () { var q = await api('POST', '/api/admin/invoices/number', { id: x.id, invoiceNo: numIn.value }); if (q.ok) { toast('Invoice number changed to ' + q.data.invoiceNo + '.'); s0.close(); render(); } else toast(q.data.error || 'Could not change.', true); };
+    body.appendChild(numB);
+    var voidB = h('button', 'danger', 'Cancel full bill'); voidB.disabled = x.status === 'void';
     body.appendChild(voidB);
-    var s = sheet('Bill ' + x.invoice_no, body);
+    var s = sheet('Bill ' + x.invoice_no, body); var s0 = s;
     pay.onclick = function () { s.close(); paySheet(x); };
-    voidB.onclick = async function () { if (!confirm('Void this bill? Stock will be returned.')) return; var r = await api('POST', '/api/admin/invoices/void', { id: x.id }); if (r.ok) { toast('Bill voided.'); s.close(); render(); } else toast(r.data.error || 'Could not void.', true); };
+    voidB.onclick = async function () { if (!confirm('Cancel the full bill ' + x.invoice_no + '? Its stock goes back to inventory.' + (x.paid > 0 ? '\n\nYou have received ' + money(x.paid) + ' on this bill. You must refund it to the customer.' : ''))) return; var r = await api('POST', '/api/admin/invoices/void', { id: x.id }); if (r.ok) { toast(r.data.refundDue > 0 ? 'Bill cancelled. Refund ' + money(r.data.refundDue) + ' to the customer.' : 'Bill cancelled.'); s.close(); render(); } else toast(r.data.error || 'Could not cancel.', true); };
   }
 
   function paySheet(x) {
@@ -315,8 +320,28 @@ input,select{width:100%;padding:12px;border:1px solid #cfdcdc;border-radius:12px
   }
 
   async function viewPayments() {
-    var c = h('section', 'page'); c.appendChild(h('h3', '', 'Payments received'));
+    var c = h('section', 'page'); c.appendChild(h('h3', '', 'Receive payment'));
+    var ob = await api('GET', '/api/admin/invoices?status=open&dealer=ALL'); var open = (ob.data.invoices || []).filter(function (x) { return x.status !== 'void'; });
+    var form = h('div', 'card'); var bills = h('select'); bills.appendChild(new Option(open.length ? 'Choose the bill' : 'No unpaid bills', ''));
+    open.forEach(function (x) { bills.appendChild(new Option(x.invoice_no + ' \u00B7 ' + x.shop_name + ' \u00B7 due ' + money(x.total - x.paid), String(x.id))); });
+    form.appendChild(h('label', 'label', 'Bill')); form.appendChild(bills);
+    var amt = h('input'); amt.type = 'number'; amt.inputMode = 'decimal'; amt.placeholder = 'Amount received (\u20B9)'; form.appendChild(h('label', 'label', 'Amount')); form.appendChild(amt);
+    var mode = 'cash', modes = h('div', 'chips');
+    function redraw() { modes.innerHTML = ''; MODES.forEach(function (m) { modes.appendChild(chip(m[1], m[0] === mode, function () { mode = m[0]; redraw(); })); }); }
+    redraw(); form.appendChild(h('label', 'label', 'Payment mode')); form.appendChild(modes);
+    var ref = h('input'); ref.placeholder = 'Reference (UPI ID, cheque no.) optional'; form.appendChild(ref);
+    var save = h('button', 'primary', 'Save payment'); form.appendChild(save);
+    bills.onchange = function () { var x = open.filter(function (o) { return String(o.id) === bills.value; })[0]; if (x) amt.value = (x.total - x.paid).toFixed(2); };
+    save.onclick = async function () {
+      if (!bills.value) return toast('Choose the bill.', true);
+      save.disabled = true;
+      var r = await api('POST', '/api/admin/invoices/pay', { invoiceId: Number(bills.value), amount: Number(amt.value), method: mode, ref: ref.value });
+      save.disabled = false;
+      if (r.ok) { toast('Payment saved.'); render(); } else toast(r.data.error || 'Could not save.', true);
+    };
+    c.appendChild(form);
     var r = await api('GET', '/api/admin/payments?method=all&days=365&dealer=ALL'); var rows = r.data.payments || [], byMode = r.data.byMode || {};
+    c.appendChild(h('h3', '', 'Payments received'));
     var sum = h('div', 'chips'); Object.keys(byMode).forEach(function (k) { sum.appendChild(h('span', 'pill', (MODES.filter(function (m) { return m[0] === k; })[0] || [k, k])[1] + ' ' + money(byMode[k]))); }); c.appendChild(sum);
     rows.forEach(function (p) { var card = h('div', 'card'); var row = h('div', 'row'); row.appendChild(h('b', '', p.shop_name)); row.appendChild(h('b', 'amt', money(p.amount))); card.appendChild(row); card.appendChild(h('div', 'muted', day(p.created_at) + ' \u00B7 ' + p.invoice_no + ' \u00B7 ' + p.method + (p.ref ? ' \u00B7 ' + p.ref : ''))); c.appendChild(card); });
     if (!rows.length) c.appendChild(h('p', 'muted empty', 'No payments yet.'));
