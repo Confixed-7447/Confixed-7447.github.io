@@ -6,7 +6,7 @@
 <link rel="apple-touch-icon" href="/1796315458319.png">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="robots" content="noindex, nofollow">
-<title>Billing &amp; Payments | ConFixed (v1)</title>
+<title>Billing &amp; Payments | ConFixed</title>
 <style>
 :root{--teal:#009999;--teal-d:#007777;--black:#111;--bg:#f4f8f8;--red:#c0392b;--line:#e3eaea;--gray:#555}
 *{box-sizing:border-box;margin:0;padding:0}
@@ -255,13 +255,16 @@ window.P = (function () {
 
   function printCfg() { var d = { paper: 'A4', company: 'ConFixed Buildochem', address: '', gst: '', footer: 'Thank you for your business.', showPayments: true, showLogo: true }; try { return Object.assign(d, JSON.parse(localStorage.getItem('cf_print_cfg') || '{}')); } catch (e) { return d; } }
   async function printBill(id, previewOnly) {
-    var cfg = printCfg(); var r = await P.api('GET', '/api/admin/invoice?id=' + id); if (!r.ok) return P.say(r.data.error || 'Could not load the bill.', false);
-    var b = r.data, inv = b.invoice, w = window.open('', '_blank');
-    if (!w) return P.say('Allow pop-ups to print the bill.', false);
+    // Preview opens its window at once (browsers block a window opened after a delay).
+    var w = previewOnly ? window.open('', '_blank') : null;
+    if (previewOnly && !w) return P.say('Allow pop-ups to preview the bill.', false);
+    var cfg = printCfg(); var r = await P.api('GET', '/api/admin/invoice?id=' + id);
+    if (!r.ok) { if (w) w.close(); return P.say(r.data.error || 'Could not load the bill.', false); }
+    var b = r.data, inv = b.invoice;
     var rows = b.lines.map(function (l, i) { return '<tr><td>' + (i + 1) + '</td><td>' + esc(l.description) + '</td><td class="n">' + l.qty + '</td><td class="n">' + Number(l.rate).toFixed(2) + '</td><td class="n">' + Number(l.amount).toFixed(2) + '</td></tr>'; }).join('');
     var pays = !cfg.showPayments ? '' : b.payments.map(function (p) { return '<tr><td>' + new Date(p.created_at).toLocaleDateString('en-IN') + '</td><td>' + esc(p.method) + ' ' + esc(p.ref || '') + '</td><td class="n">' + Number(p.amount).toFixed(2) + '</td></tr>'; }).join('');
     var due = (inv.total - inv.paid).toFixed(2);
-    w.document.write('<!DOCTYPE html><html><head><meta charset="utf-8"><title>' + esc(inv.invoice_no) + '</title><style>' +
+    var docHtml = ('<!DOCTYPE html><html><head><meta charset="utf-8"><title>' + esc(inv.invoice_no) + '</title><style>' +
       '@page{size:' + (cfg.paper === 'A5' ? 'A5' : 'A4') + ';margin:12mm}body{font-family:Arial,Helvetica,sans-serif;color:#111;margin:' + (cfg.paper === 'A5' ? '18px' : '32px') + ';font-size:' + (cfg.paper === 'A5' ? '11px' : '13px') + '}' +
       '.top{display:flex;justify-content:space-between;border-bottom:3px solid #009999;padding-bottom:12px}' +
       'h1{margin:0;font-size:22px}.brand{font-weight:800;font-size:20px}.brand span{color:#009999}' +
@@ -278,8 +281,19 @@ window.P = (function () {
       (pays ? '<h3>Payments</h3><table><thead><tr><th>Date</th><th>Method</th><th class="n">Amount (\u20B9)</th></tr></thead><tbody>' + pays + '</tbody></table>' : '') +
       (inv.note ? '<p class="muted">Note: ' + esc(inv.note) + '</p>' : '') +
       '<p class="muted" style="margin-top:28px">' + esc(cfg.footer) + '</p>' +
-      (previewOnly ? '' : '<script>window.onload=function(){window.print()}<\/script>') + '</body></html>');
-    w.document.close();
+      '</body></html>');
+    if (previewOnly) { w.document.open(); w.document.write(docHtml); w.document.close(); return; }
+    // Print: a hidden frame holds the bill and only that frame is printed.
+    var frame = document.createElement('iframe');
+    frame.style.cssText = 'position:fixed;right:0;bottom:0;width:1px;height:1px;border:0;opacity:0';
+    document.body.appendChild(frame);
+    frame.contentDocument.open(); frame.contentDocument.write(docHtml); frame.contentDocument.close();
+    setTimeout(function () {
+      try { frame.contentWindow.focus(); frame.contentWindow.print(); }
+      catch (e) { P.say('Printing did not start. Use Preview, then print from that window.', false); }
+      setTimeout(function () { frame.remove(); }, 4000);
+    }, 500);
+
   }
 
   async function accountsView(v) {
