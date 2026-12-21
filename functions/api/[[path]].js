@@ -1872,7 +1872,8 @@ async function adminInvoiceCreate({ request, env }) {
     stmts.push(env.DB.prepare("INSERT INTO stock_moves (item_id, change, reason, ref, created_at) VALUES (?, ?, 'sale', ?, ?)").bind(l.item.id, -l.qty, no, now.getTime()));
   }
   try { await env.DB.batch(stmts); } catch (e) { return json({ error: 'Could not save the bill. Stock may have changed; please check and try again.' }, 409); }
-  return json({ success: true, invoiceNo: no, total }, 201);
+  const made = await env.DB.prepare('SELECT id FROM invoices WHERE invoice_no = ?').bind(no).first();
+  return json({ success: true, id: made ? made.id : null, invoiceNo: no, total }, 201);
 }
 // GET /api/admin/invoices?status=open|paid|void|all&dealer=CF-XXXXXX
 async function adminInvoiceList({ request, env }) {
