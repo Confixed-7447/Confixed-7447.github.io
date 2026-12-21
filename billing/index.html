@@ -6,6 +6,10 @@
 <meta name="robots" content="noindex, nofollow">
 <link rel="icon" type="image/png" href="/1796315458319.png">
 <title>Billing | ConFixed</title>
+<link rel="manifest" href="/billing/manifest.webmanifest">
+<meta name="theme-color" content="#009999">
+<meta name="mobile-web-app-capable" content="yes">
+<link rel="apple-touch-icon" href="/1796315458319.png">
 <style>
 *{box-sizing:border-box}
 html,body{margin:0;background:#f3f6f6;color:#14201f;font-family:"Segoe UI",system-ui,-apple-system,Roboto,Arial,sans-serif;font-size:16px}
@@ -113,7 +117,8 @@ input,select{width:100%;padding:12px;border:1px solid #cfdcdc;border-radius:12px
       '<table><tr><th>#</th><th>Item</th><th class="n">Qty</th><th class="n">Rate</th><th class="n">Amount</th></tr>' + rows + '</table>' +
       '<table class="tot"><tr><td>Subtotal</td><td class="n">' + Number(inv.subtotal).toFixed(2) + '</td></tr><tr><td>GST ' + inv.tax_pct + '%</td><td class="n">' + Number(inv.tax).toFixed(2) + '</td></tr><tr><td class="big">Total</td><td class="n big">' + Number(inv.total).toFixed(2) + '</td></tr><tr><td>Paid</td><td class="n">' + Number(inv.paid).toFixed(2) + '</td></tr><tr><td class="big">Balance due</td><td class="n big">' + (inv.total - inv.paid).toFixed(2) + '</td></tr></table>' +
       pays + (inv.note ? '<p class="muted">Note: ' + esc(inv.note) + '</p>' : '') +
-      '<p class="foot">This is an auto-generated bill. No signature is required.</p></body></html>', preview);
+      '<p class="foot">This is an auto-generated bill. No signature is required.</p><script>if ("serviceWorker" in navigator) { navigator.serviceWorker.register("/billing/sw.js", { scope: "/billing/" }).catch(function () {}); }</script>
+</body></html>', preview);
   }
   async function printStatement(dealerId, preview) {
     var r = await api('GET', '/api/admin/dealer-account?id=' + encodeURIComponent(dealerId)); if (!r.ok) return toast(r.data.error || 'Could not load.', true);

@@ -1,0 +1,25 @@
+{
+  "name": "ConFixed Billing",
+  "short_name": "Billing",
+  "description": "Bills, payments and stock for ConFixed",
+  "start_url": "/billing/",
+  "scope": "/billing/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f3f6f6",
+  "theme_color": "#009999",
+  "icons": [
+    {
+      "src": "/1796315458319.png",
+      "sizes": "any",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/file_000000000f1882128d5e4441aa72ca8b.png",
+      "sizes": "any",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}
