@@ -486,6 +486,12 @@ async function ensureRewards(env) {
   if (!pCols.includes('settled_at')) await env.DB.prepare('ALTER TABLE prizes ADD COLUMN settled_at INTEGER').run();
   if (!pCols.includes('settle_note')) await env.DB.prepare('ALTER TABLE prizes ADD COLUMN settle_note TEXT').run();
   if (!pCols.includes('contractor_ref')) await env.DB.prepare('ALTER TABLE prizes ADD COLUMN contractor_ref TEXT').run();
+  const siCols = (await env.DB.prepare('PRAGMA table_info(stock_items)').all()).results.map((r) => r.name);
+  if (!siCols.includes('gst_rate')) await env.DB.prepare('ALTER TABLE stock_items ADD COLUMN gst_rate REAL NOT NULL DEFAULT 0').run();
+  if (!siCols.includes('price_incl_gst')) await env.DB.prepare('ALTER TABLE stock_items ADD COLUMN price_incl_gst INTEGER NOT NULL DEFAULT 0').run();
+  const ilCols = (await env.DB.prepare('PRAGMA table_info(invoice_lines)').all()).results.map((r) => r.name);
+  if (!ilCols.includes('gst_rate')) await env.DB.prepare('ALTER TABLE invoice_lines ADD COLUMN gst_rate REAL NOT NULL DEFAULT 0').run();
+  if (!ilCols.includes('tax')) await env.DB.prepare('ALTER TABLE invoice_lines ADD COLUMN tax REAL NOT NULL DEFAULT 0').run();
   const dCols = (await env.DB.prepare('PRAGMA table_info(dealers)').all()).results.map((r) => r.name);
   if (!dCols.includes('credit_limit')) await env.DB.prepare('ALTER TABLE dealers ADD COLUMN credit_limit REAL NOT NULL DEFAULT 0').run();
   if (!cHave.includes('batch_id')) await env.DB.prepare('ALTER TABLE coupons ADD COLUMN batch_id TEXT').run();
@@ -1786,12 +1792,13 @@ async function adminGallerySave({ request, env }) {
 
 // ---------- Stock & billing (loyalty admin) ----------
 const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+const GST_RATES = [0, 5, 12, 18, 28];
 const PAY_MODES = { cash: 'Cash', upi: 'UPI', bank: 'Bank transfer', cheque: 'Cheque', card: 'Card', other: 'Other' };
 const invNo = (d) => 'INV-' + d.getUTCFullYear() + String(d.getUTCMonth() + 1).padStart(2, '0');
 // GET /api/admin/stock
 async function adminStockList({ request, env }) {
   if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
-  const { results } = await env.DB.prepare('SELECT id, sku, name, unit, qty, price_inr, reorder_level, created_at FROM stock_items ORDER BY name').all();
+  const { results } = await env.DB.prepare('SELECT id, sku, name, unit, qty, price_inr, reorder_level, gst_rate, price_incl_gst, created_at FROM stock_items ORDER BY name').all();
   return json({ items: results });
 }
 // POST /api/admin/stock { id?, sku, name, unit, priceInr, reorderLevel, openingQty }  -> create or edit an item
@@ -1802,15 +1809,16 @@ async function adminStockSave({ request, env }) {
   const unit = clean(b.unit, 12) || 'pcs', price = Number(b.priceInr), reorder = Number(b.reorderLevel) || 0, opening = Number(b.openingQty) || 0;
   if (name.length < 2 || !sku) return json({ error: 'Item name and code are required.' }, 400);
   if (!(price >= 0)) return json({ error: 'Price must be 0 or more.' }, 400);
+  const gst = GST_RATES.includes(Number(b.gstRate)) ? Number(b.gstRate) : 0, incl = b.inclGst ? 1 : 0;
   if (b.id) {
-    const r = await env.DB.prepare('UPDATE stock_items SET name = ?, sku = ?, unit = ?, price_inr = ?, reorder_level = ? WHERE id = ?')
-      .bind(name, sku, unit, r2(price), r2(reorder), Number(b.id)).run();
+    const r = await env.DB.prepare('UPDATE stock_items SET name = ?, sku = ?, unit = ?, price_inr = ?, reorder_level = ?, gst_rate = ?, price_incl_gst = ? WHERE id = ?')
+      .bind(name, sku, unit, r2(price), r2(reorder), gst, incl, Number(b.id)).run();
     return r.meta.changes ? json({ success: true }) : json({ error: 'Item not found.' }, 404);
   }
   if (opening < 0) return json({ error: 'Opening stock cannot be negative.' }, 400);
   try {
-    await env.DB.prepare('INSERT INTO stock_items (sku, name, unit, qty, price_inr, reorder_level, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      .bind(sku, name, unit, r2(opening), r2(price), r2(reorder), Date.now()).run();
+    await env.DB.prepare('INSERT INTO stock_items (sku, name, unit, qty, price_inr, reorder_level, gst_rate, price_incl_gst, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .bind(sku, name, unit, r2(opening), r2(price), r2(reorder), gst, incl, Date.now()).run();
   } catch (e) { return json({ error: 'That item code is already used.' }, 409); }
   if (opening > 0) {
     const it = await env.DB.prepare('SELECT id FROM stock_items WHERE sku = ?').bind(sku).first();
@@ -1843,19 +1851,23 @@ async function adminInvoiceCreate({ request, env }) {
   if (!dealer) return json({ error: 'Choose a dealer.' }, 400);
   const lines = Array.isArray(b.lines) ? b.lines.slice(0, 40) : [];
   if (!lines.length) return json({ error: 'Add at least one item.' }, 400);
+  // Each item has its own GST rate. A price is either GST-inclusive (tax is taken out of it) or GST-exclusive (tax is added).
   const built = [];
   for (const l of lines) {
-    const it = await env.DB.prepare('SELECT id, name, qty, price_inr FROM stock_items WHERE id = ?').bind(Number(l.itemId)).first();
+    const it = await env.DB.prepare('SELECT id, name, qty, price_inr, gst_rate, price_incl_gst FROM stock_items WHERE id = ?').bind(Number(l.itemId)).first();
     if (!it) return json({ error: 'An item on the bill no longer exists.' }, 400);
-    const qty = Number(l.qty), rate = l.rate === undefined || l.rate === '' ? it.price_inr : Number(l.rate);
+    const qty = Number(l.qty), shown = l.rate === undefined || l.rate === '' ? it.price_inr : Number(l.rate);
     if (!(qty > 0)) return json({ error: `Enter a quantity for ${it.name}.` }, 400);
-    if (!(rate >= 0)) return json({ error: `Enter a valid rate for ${it.name}.` }, 400);
+    if (!(shown >= 0)) return json({ error: `Enter a valid rate for ${it.name}.` }, 400);
     if (qty > it.qty) return json({ error: `Only ${it.qty} in stock for ${it.name}.` }, 400);
-    built.push({ item: it, qty: r2(qty), rate: r2(rate), amount: r2(qty * rate) });
+    const g = Number(it.gst_rate) || 0;
+    const unitBase = it.price_incl_gst ? shown / (1 + g / 100) : shown;
+    const amount = r2(qty * unitBase), tax = r2(amount * g / 100);
+    built.push({ item: it, qty: r2(qty), rate: r2(unitBase), amount, gst: g, tax, shown: r2(shown) });
   }
   const subtotal = r2(built.reduce((x, l) => x + l.amount, 0));
-  const taxPct = Math.min(28, Math.max(0, Number(b.taxPct) || 0));
-  const tax = r2(subtotal * taxPct / 100), total = r2(subtotal + tax);
+  const tax = r2(built.reduce((x, l) => x + l.tax, 0)), total = r2(subtotal + tax);
+  const effPct = subtotal > 0 ? r2(tax / subtotal * 100) : 0;
   const owing = await env.DB.prepare("SELECT COALESCE(SUM(total - paid), 0) AS o FROM invoices WHERE dealer_id = ? AND status IN ('unpaid','part')").bind(dealerId).first();
   if (dealer.credit_limit > 0 && owing.o + total > dealer.credit_limit && !b.overrideCredit) {
     return json({ error: `Credit limit exceeded. ${dealer.shop_name} owes ₹${r2(owing.o)} of a ₹${dealer.credit_limit} limit. Record a payment, raise the limit, or confirm the override.`, creditExceeded: true, owing: r2(owing.o), limit: dealer.credit_limit }, 409);
@@ -1865,15 +1877,15 @@ async function adminInvoiceCreate({ request, env }) {
   const cnt = await env.DB.prepare('SELECT COUNT(*) AS n FROM invoices WHERE invoice_no LIKE ?').bind(prefix + '-%').first();
   const no = prefix + '-' + String(cnt.n + 1).padStart(4, '0');
   const stmts = [env.DB.prepare(`INSERT INTO invoices (invoice_no, dealer_id, status, subtotal, tax_pct, tax, total, paid, due_at, note, created_at, updated_at)
-      VALUES (?, ?, 'unpaid', ?, ?, ?, ?, 0, ?, ?, ?, ?)`).bind(no, dealerId, subtotal, taxPct, tax, total, dueDays ? now.getTime() + dueDays * 86400000 : null, clean(b.note, 200) || null, now.getTime(), now.getTime())];
+      VALUES (?, ?, 'unpaid', ?, ?, ?, ?, 0, ?, ?, ?, ?)`).bind(no, dealerId, subtotal, effPct, tax, total, dueDays ? now.getTime() + dueDays * 86400000 : null, clean(b.note, 200) || null, now.getTime(), now.getTime())];
   for (const l of built) {
-    stmts.push(env.DB.prepare('INSERT INTO invoice_lines (invoice_id, item_id, description, qty, rate, amount) SELECT id, ?, ?, ?, ?, ? FROM invoices WHERE invoice_no = ?').bind(l.item.id, l.item.name, l.qty, l.rate, l.amount, no));
+    stmts.push(env.DB.prepare('INSERT INTO invoice_lines (invoice_id, item_id, description, qty, rate, amount, gst_rate, tax) SELECT id, ?, ?, ?, ?, ?, ?, ? FROM invoices WHERE invoice_no = ?').bind(l.item.id, l.item.name, l.qty, l.rate, l.amount, l.gst, l.tax, no));
     stmts.push(env.DB.prepare('UPDATE stock_items SET qty = qty - ? WHERE id = ?').bind(l.qty, l.item.id));
     stmts.push(env.DB.prepare("INSERT INTO stock_moves (item_id, change, reason, ref, created_at) VALUES (?, ?, 'sale', ?, ?)").bind(l.item.id, -l.qty, no, now.getTime()));
   }
   try { await env.DB.batch(stmts); } catch (e) { return json({ error: 'Could not save the bill. Stock may have changed; please check and try again.' }, 409); }
   const made = await env.DB.prepare('SELECT id FROM invoices WHERE invoice_no = ?').bind(no).first();
-  return json({ success: true, id: made ? made.id : null, invoiceNo: no, total }, 201);
+  return json({ success: true, id: made ? made.id : null, invoiceNo: no, total, tax, subtotal }, 201);
 }
 // GET /api/admin/invoices?status=open|paid|void|all&dealer=CF-XXXXXX
 async function adminInvoiceList({ request, env }) {
@@ -1892,7 +1904,7 @@ async function adminInvoiceGet({ request, env }) {
   const id = Number(new URL(request.url).searchParams.get('id'));
   const inv = await env.DB.prepare('SELECT i.*, d.name, d.shop_name, d.phone, d.address FROM invoices i JOIN dealers d ON d.dealer_id = i.dealer_id WHERE i.id = ?').bind(id).first();
   if (!inv) return json({ error: 'Bill not found.' }, 404);
-  const lines = (await env.DB.prepare('SELECT description, qty, rate, amount FROM invoice_lines WHERE invoice_id = ? ORDER BY id').bind(id).all()).results;
+  const lines = (await env.DB.prepare('SELECT description, qty, rate, amount, gst_rate, tax FROM invoice_lines WHERE invoice_id = ? ORDER BY id').bind(id).all()).results;
   const pays = (await env.DB.prepare('SELECT amount, method, ref, created_at FROM payments WHERE invoice_id = ? ORDER BY id').bind(id).all()).results;
   return json({ invoice: inv, lines, payments: pays });
 }
