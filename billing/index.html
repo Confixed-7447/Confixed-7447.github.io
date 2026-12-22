@@ -158,6 +158,9 @@ input,select{width:100%;padding:12px;border:1px solid #cfdcdc;border-radius:12px
     var out = h('div', 'app'); out.appendChild(top); out.appendChild(content); out.appendChild(tabs); return out;
   }
 
+  // GST for one line: an inclusive price has its tax taken out; an exclusive price has tax added on top.
+  function lineCalc(l) { var g = Number(l.gst) || 0, unit = l.incl ? l.rate / (1 + g / 100) : l.rate; var amount = Math.round(unit * l.qty * 100) / 100; var tax = Math.round(amount * g) / 100; return { amount: amount, tax: tax }; }
+
   async function viewBills() {
     var c = h('section', 'page'); var f = h('div', 'chips');
     [['open', 'Unpaid'], ['paid', 'Paid'], ['all', 'All']].forEach(function (x) { f.appendChild(chip(x[1], st.filter === x[0], function () { st.filter = x[0]; render(); })); });
@@ -229,13 +232,12 @@ input,select{width:100%;padding:12px;border:1px solid #cfdcdc;border-radius:12px
       list.innerHTML = ''; var q = search.value.trim().toLowerCase();
       st.items.filter(function (i) { return !q || i.name.toLowerCase().indexOf(q) > -1 || i.sku.toLowerCase().indexOf(q) > -1; }).forEach(function (i) {
         var b = h('button', 'item', ''); b.appendChild(h('b', '', i.name)); b.appendChild(h('span', 'muted', money(i.price_inr) + ' / ' + i.unit + ' \u00B7 ' + i.qty + ' in stock'));
-        b.onclick = function () { var ex = st.cart.filter(function (l) { return l.id === i.id; })[0]; if (ex) ex.qty += 1; else st.cart.push({ id: i.id, name: i.name, rate: i.price_inr, qty: 1, max: i.qty }); draw(); };
+        b.onclick = function () { var ex = st.cart.filter(function (l) { return l.id === i.id; })[0]; if (ex) ex.qty += 1; else st.cart.push({ id: i.id, name: i.name, rate: i.price_inr, incl: i.price_incl_gst, gst: i.gst_rate, qty: 1, max: i.qty }); draw(); };
         list.appendChild(b);
       });
     }
     search.oninput = drawItems; c.appendChild(list);
     var cartBox = h('div', 'cart'); c.appendChild(cartBox);
-    var taxRow = h('div', 'chips'); c.appendChild(h('label', 'label', 'GST')); c.appendChild(taxRow);
     var noteIn = h('input'); noteIn.placeholder = 'Note (optional)'; noteIn.value = st.note; noteIn.oninput = function () { st.note = noteIn.value; }; c.appendChild(noteIn);
     var totalBar = h('div', 'totalbar');
     c.appendChild(totalBar);
@@ -250,18 +252,17 @@ input,select{width:100%;padding:12px;border:1px solid #cfdcdc;border-radius:12px
         var q = h('input', 'qty-in'); q.type = 'number'; q.inputMode = 'numeric'; q.min = 1; q.max = l.max; q.value = String(l.qty);
         q.onchange = function () { var n = Math.floor(Number(q.value)); if (!(n >= 1)) { toast('Enter a quantity of 1 or more.', true); return draw(); } if (n > l.max) { toast('Only ' + l.max + ' in stock.', true); n = l.max; } l.qty = n; draw(); };
         minus.onclick = function () { l.qty -= 1; if (l.qty <= 0) st.cart.splice(k, 1); draw(); }; plus.onclick = function () { if (l.qty + 1 > l.max) return toast('Only ' + l.max + ' in stock.', true); l.qty += 1; draw(); };
-        row.appendChild(minus); row.appendChild(q); row.appendChild(plus); row.appendChild(h('span', 'lamt', money(l.rate * l.qty))); cartBox.appendChild(row);
+        row.appendChild(minus); row.appendChild(q); row.appendChild(plus); row.appendChild(h('span', 'lamt', money(lineCalc(l).amount + lineCalc(l).tax))); cartBox.appendChild(row);
       });
-      taxRow.innerHTML = ''; [0, 5, 12, 18, 28].forEach(function (p) { taxRow.appendChild(chip(p + '%', st.tax === p, function () { st.tax = p; draw(); })); });
-      var sub = st.cart.reduce(function (s2, l) { return s2 + l.rate * l.qty; }, 0), tx = sub * st.tax / 100;
-      totalBar.innerHTML = ''; totalBar.appendChild(h('span', '', 'Subtotal ' + money(sub) + ' \u00B7 GST ' + money(tx))); totalBar.appendChild(h('b', 'total', 'Total ' + money(sub + tx)));
+      var sub = 0, tx = 0; st.cart.forEach(function (l) { var t = lineCalc(l); sub += t.amount; tx += t.tax; });
+      totalBar.innerHTML = ''; totalBar.appendChild(h('span', '', 'Before GST ' + money(sub) + ' \u00B7 GST ' + money(tx))); totalBar.appendChild(h('b', 'total', 'Total ' + money(sub + tx)));
     }
     saveB.onclick = async function () {
       if (!st.dealerId) return toast('Choose a customer.', true);
       if (!st.cart.length) return toast('Add at least one item.', true);
       saveB.disabled = true;
-      var r = await api('POST', '/api/admin/invoices', { dealerId: st.dealerId, taxPct: st.tax, note: st.note, lines: st.cart.map(function (l) { return { itemId: l.id, qty: l.qty, rate: l.rate }; }) });
-      if (!r.ok && r.data.creditExceeded && confirm(r.data.error + '\n\nSave anyway?')) r = await api('POST', '/api/admin/invoices', { dealerId: st.dealerId, taxPct: st.tax, note: st.note, overrideCredit: true, lines: st.cart.map(function (l) { return { itemId: l.id, qty: l.qty, rate: l.rate }; }) });
+      var r = await api('POST', '/api/admin/invoices', { dealerId: st.dealerId, note: st.note, lines: st.cart.map(function (l) { return { itemId: l.id, qty: l.qty, rate: l.rate }; }) });
+      if (!r.ok && r.data.creditExceeded && confirm(r.data.error + '\n\nSave anyway?')) r = await api('POST', '/api/admin/invoices', { dealerId: st.dealerId, note: st.note, overrideCredit: true, lines: st.cart.map(function (l) { return { itemId: l.id, qty: l.qty, rate: l.rate }; }) });
       saveB.disabled = false;
       if (!r.ok) return toast(r.data.error || 'Could not save.', true);
       toast('Bill ' + r.data.invoiceNo + ' saved.');
@@ -304,7 +305,7 @@ input,select{width:100%;padding:12px;border:1px solid #cfdcdc;border-radius:12px
     var add = h('button', 'primary', '+ Add item'); add.onclick = function () { itemSheet(null); }; c.appendChild(add);
     st.items.forEach(function (i) {
       var low = i.qty <= i.reorder_level, card = h('div', 'card');
-      var row = h('div', 'row'); row.appendChild(h('b', '', i.name)); row.appendChild(h('span', 'amt', money(i.price_inr))); card.appendChild(row);
+      var row = h('div', 'row'); row.appendChild(h('b', '', i.name)); row.appendChild(h('span', 'amt', money(i.price_inr) + (i.price_incl_gst ? ' incl. GST' : ' + GST') + ' · ' + i.gst_rate + '%')); card.appendChild(row);
       var q = h('div', 'row muted'); q.appendChild(h('span', low ? 'warn-t' : '', (low ? 'Low: ' : '') + i.qty + ' ' + i.unit + ' in stock')); card.appendChild(q);
       var acts = h('div', 'acts'); var inB = h('button', 'ghost sm', '+ Stock'), outB = h('button', 'ghost sm', '\u2212 Stock'), ed = h('button', 'ghost sm', 'Edit');
       inB.onclick = function () { stockSheet(i, 'purchase'); }; outB.onclick = function () { stockSheet(i, 'damage'); }; ed.onclick = function () { itemSheet(i); };
@@ -325,9 +326,12 @@ input,select{width:100%;padding:12px;border:1px solid #cfdcdc;border-radius:12px
     n.placeholder = 'Item name'; code.placeholder = 'Code (e.g. PUTTY-20)'; price.placeholder = 'Price (\u20B9)'; price.type = 'number'; unit.placeholder = 'Unit (pcs, bag)'; re.placeholder = 'Reorder level'; re.type = 'number'; open.placeholder = 'Opening stock'; open.type = 'number';
     if (i) { n.value = i.name; code.value = i.sku; price.value = i.price_inr; unit.value = i.unit; re.value = i.reorder_level; }
     unit.value = unit.value || 'pcs';
+    var incl = sel([['0', 'Price EXCLUDES GST (GST is added on the bill)'], ['1', 'Price INCLUDES GST (GST is taken out of it)']], i && i.price_incl_gst ? '1' : '0');
+    var gst = sel([0, 5, 12, 18, 28].map(function (p) { return [String(p), 'GST ' + p + '%']; }), i ? String(i.gst_rate) : '18');
     [n, code, price, unit, re].forEach(function (x) { body.appendChild(x); }); if (!i) body.appendChild(open);
+    body.appendChild(h('p', 'label', 'Price')); body.appendChild(incl); body.appendChild(h('p', 'label', 'GST rate')); body.appendChild(gst);
     var go = h('button', 'primary', 'Save item'); body.appendChild(go); var s = sheet(i ? 'Edit item' : 'New item', body);
-    go.onclick = async function () { var r = await api('POST', '/api/admin/stock', { id: i ? i.id : undefined, name: n.value, sku: code.value, unit: unit.value, priceInr: Number(price.value), reorderLevel: Number(re.value), openingQty: Number(open.value) || 0 }); if (r.ok) { toast('Item saved.'); s.close(); render(); } else toast(r.data.error || 'Failed', true); };
+    go.onclick = async function () { var r = await api('POST', '/api/admin/stock', { id: i ? i.id : undefined, name: n.value, sku: code.value, unit: unit.value, priceInr: Number(price.value), reorderLevel: Number(re.value), openingQty: Number(open.value) || 0, inclGst: incl.value === '1', gstRate: Number(gst.value) }); if (r.ok) { toast('Item saved.'); s.close(); render(); } else toast(r.data.error || 'Failed', true); };
   }
 
   async function viewPayments() {
