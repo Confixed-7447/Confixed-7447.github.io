@@ -1525,7 +1525,7 @@ async function adminClaimAct({ request, env }) {
   return json({ error: 'action must be fulfil or reject.' }, 400);
 }
 
-const REWARD_HANDLERS = new Set([adminInvoiceNumber, adminPaymentLog, adminStockList, adminStockSave, adminStockMove, adminInvoiceCreate, adminInvoiceList, adminInvoiceGet, adminInvoicePay, adminInvoiceVoid, adminDealerAccount, adminDealerCredit, adminLedger, handleGallery, adminGalleryGet, adminGallerySave, adminPaymentHistory, handleCashClaims, handleCashClaimCreate, adminCashClaimList, adminCashClaimAct, handleClaimCreate, handleMyClaims, adminPayoutClaimList, adminPayoutClaimAct, handleMyPayouts, adminPrizePayouts, adminPrizeSettle, adminCashPayouts, handleManualPayout, adminPayouts, adminPayoutDealer, adminReceiptCreate, adminReceipts, adminReceipt, adminReceiptCancel, handlePrize, adminBatchAct, adminDealerProfile, adminSeoGet, adminSeoSave, adminSeoReset, handleSite, adminSiteGet, adminSiteSave, adminSiteReset, adminList, adminOverview, adminBatches, adminEmailSend, adminEmailLog, handleCatalog, handleImage, adminSeed, adminUploadImage, adminReport, handleClaim, adminClaimsList, adminClaimAct, handleScan, handleSummary, handleRedeem, adminProductsList, adminProductSave,
+const REWARD_HANDLERS = new Set([adminCustomerLedger, adminInvoiceNumber, adminPaymentLog, adminStockList, adminStockSave, adminStockMove, adminInvoiceCreate, adminInvoiceList, adminInvoiceGet, adminInvoicePay, adminInvoiceVoid, adminDealerAccount, adminDealerCredit, adminLedger, handleGallery, adminGalleryGet, adminGallerySave, adminPaymentHistory, handleCashClaims, handleCashClaimCreate, adminCashClaimList, adminCashClaimAct, handleClaimCreate, handleMyClaims, adminPayoutClaimList, adminPayoutClaimAct, handleMyPayouts, adminPrizePayouts, adminPrizeSettle, adminCashPayouts, handleManualPayout, adminPayouts, adminPayoutDealer, adminReceiptCreate, adminReceipts, adminReceipt, adminReceiptCancel, handlePrize, adminBatchAct, adminDealerProfile, adminSeoGet, adminSeoSave, adminSeoReset, handleSite, adminSiteGet, adminSiteSave, adminSiteReset, adminList, adminOverview, adminBatches, adminEmailSend, adminEmailLog, handleCatalog, handleImage, adminSeed, adminUploadImage, adminReport, handleClaim, adminClaimsList, adminClaimAct, handleScan, handleSummary, handleRedeem, adminProductsList, adminProductSave,
   adminGenerate, adminRedemptionsList, adminRedemptionAct, adminMilestonesList, adminMilestoneSave]);
 
 // ---------- Landing page content (editable from the CMS module) ----------
@@ -2001,6 +2001,37 @@ async function adminPaymentLog({ request, env }) {
   results.forEach((p) => { byMode[p.method] = r2((byMode[p.method] || 0) + p.amount); });
   return json({ payments: results, byMode, modes: PAY_MODES });
 }
+// GET /api/admin/customer-ledger?dealer=CF-XXXXXX&period=month&month=YYYY-MM | period=year&year=YYYY
+// Full statement for one customer: opening balance, every bill (out) and payment (in) in the period, closing balance. Indian time.
+async function adminCustomerLedger({ request, env }) {
+  if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
+  const IST = 330 * 60000, sp = new URL(request.url).searchParams;
+  const dealerId = clean(sp.get('dealer') || '', 20).toUpperCase();
+  const d = await env.DB.prepare('SELECT dealer_id, name, phone, shop_name, address FROM dealers WHERE dealer_id = ?').bind(dealerId).first();
+  if (!d) return json({ error: 'Choose a customer.' }, 404);
+  const nowIst = new Date(Date.now() + IST);
+  let start, end, label;
+  if (sp.get('period') === 'year') {
+    let y = Number(sp.get('year')); if (!Number.isInteger(y) || y < 2024 || y > 2100) y = nowIst.getUTCFullYear();
+    start = Date.UTC(y, 0, 1) - IST; end = Date.UTC(y + 1, 0, 1) - IST; label = 'Year ' + y;
+  } else {
+    let month = sp.get('month') || ''; if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) month = nowIst.toISOString().slice(0, 7);
+    const [y, m] = month.split('-').map(Number);
+    start = Date.UTC(y, m - 1, 1) - IST; end = Date.UTC(y, m, 1) - IST; label = 'Month ' + month;
+  }
+  const billsBefore = await env.DB.prepare("SELECT COALESCE(SUM(total), 0) AS v FROM invoices WHERE dealer_id = ? AND status != 'void' AND created_at < ?").bind(dealerId, start).first();
+  const payBefore = await env.DB.prepare('SELECT COALESCE(SUM(p.amount), 0) AS v FROM payments p JOIN invoices i ON i.id = p.invoice_id WHERE p.dealer_id = ? AND p.created_at < ? AND i.status != \'void\'').bind(dealerId, start).first();
+  const bills = (await env.DB.prepare("SELECT created_at AS t, invoice_no, total AS amt FROM invoices WHERE dealer_id = ? AND status != 'void' AND created_at >= ? AND created_at < ?").bind(dealerId, start, end).all()).results;
+  const pays = (await env.DB.prepare("SELECT p.created_at AS t, p.amount AS amt, p.method, p.ref, i.invoice_no FROM payments p JOIN invoices i ON i.id = p.invoice_id WHERE p.dealer_id = ? AND p.created_at >= ? AND p.created_at < ? AND i.status != 'void'").bind(dealerId, start, end).all()).results;
+  const rows = [
+    ...bills.map((b) => ({ t: b.t, what: 'Bill ' + b.invoice_no, out: r2(b.amt), inn: 0, method: '', ref: '' })),
+    ...pays.map((p) => ({ t: p.t, what: 'Payment against ' + p.invoice_no, out: 0, inn: r2(p.amt), method: p.method || '', ref: p.ref || '' })),
+  ].sort((a, b) => a.t - b.t);
+  const opening = r2(billsBefore.v - payBefore.v);
+  let run = opening; rows.forEach((x) => { run = r2(run + x.out - x.inn); x.balance = run; });
+  return json({ dealer: d, label, period: sp.get('period') === 'year' ? 'year' : 'month', opening, totalOut: r2(rows.reduce((a, x) => a + x.out, 0)), totalIn: r2(rows.reduce((a, x) => a + x.inn, 0)), closing: run, rows });
+}
+
 // ---------- Router ----------
 async function handlePing({ env }) {
   // Shows only true/false, never the secret values. Use it to check your setup.
@@ -2031,6 +2062,7 @@ async function handlePing({ env }) {
     billingModules: true,
     paymentModes: Object.keys(PAY_MODES),
     invoiceCancelAndRename: true,
+    customerLedger: true,
     gallery: true,
     paymentHistory: true,
     claimMinInr: claimMinInr(env),
@@ -2072,6 +2104,7 @@ const ROUTES = {
   'POST /api/admin/invoices/pay': adminInvoicePay,
   'POST /api/admin/invoices/void': adminInvoiceVoid,
   'POST /api/admin/invoices/number': adminInvoiceNumber,
+  'GET /api/admin/customer-ledger': adminCustomerLedger,
   'GET /api/admin/dealer-account': adminDealerAccount,
   'POST /api/admin/dealer-account': adminDealerCredit,
   'GET /api/admin/ledger': adminLedger,
