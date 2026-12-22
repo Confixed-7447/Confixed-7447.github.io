@@ -67,6 +67,8 @@ input,select{width:100%;padding:12px;border:1px solid #cfdcdc;border-radius:12px
 .login{max-width:360px;margin:12vh auto;padding:24px;text-align:center}
 .logo-big{height:60px;margin-bottom:8px}
 .login input{margin-top:10px}
+
+.pos{color:#17703c;font-weight:700}.neg{color:#b03a2e;font-weight:700}
 </style>
 </head>
 <body>
@@ -285,6 +287,7 @@ input,select{width:100%;padding:12px;border:1px solid #cfdcdc;border-radius:12px
     body.appendChild(h('p', 'label', 'Unpaid bills'));
     if (!a.activeOrders.length) body.appendChild(h('p', 'muted', 'No unpaid bills.'));
     a.activeOrders.forEach(function (x) { body.appendChild(h('p', '', x.invoice_no + ' \u00B7 due ' + money(x.total - x.paid))); });
+    var tx = h('button', 'ghost', 'View transactions'); tx.onclick = function () { s.close(); st.stmt = { dealerId: d.dealer_id, period: 'month', month: '', year: '', data: null }; st.tab = 'statement'; render(); }; body.appendChild(tx);
     var nb = h('button', 'primary', 'New bill for this customer'); nb.onclick = function () { s.close(); st.dealerId = d.dealer_id; st.cart = []; st.tab = 'new'; render(); }; body.appendChild(nb);
     var lim = h('input'); lim.type = 'number'; lim.value = d.credit_limit; lim.placeholder = 'Credit limit (0 = no limit)'; body.appendChild(h('p', 'label', 'Credit limit')); body.appendChild(lim);
     var sv = h('button', 'ghost', 'Save credit limit'); sv.onclick = async function () { var q = await api('POST', '/api/admin/dealer-account', { dealerId: d.dealer_id, creditLimit: Number(lim.value) }); if (q.ok) { toast('Saved.'); s.close(); render(); } else toast(q.data.error || 'Failed', true); };
@@ -352,13 +355,98 @@ input,select{width:100%;padding:12px;border:1px solid #cfdcdc;border-radius:12px
     return c;
   }
 
+
+  // ---------- Customer transactions: monthly / yearly, in and out, download PDF / Excel / CSV ----------
+  var libLoaded = {};
+  function loadLib(url) { return libLoaded[url] || (libLoaded[url] = new Promise(function (res, rej) { var sc = document.createElement('script'); sc.src = url; sc.onload = res; sc.onerror = function () { delete libLoaded[url]; rej(new Error('Could not load the download tool. Check your internet connection.')); }; document.head.appendChild(sc); })); }
+  function asciiText(v) { return String(v == null ? '' : v).replace(/[^\x20-\x7E]/g, '?'); }
+  function rs(n) { return Number(n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+  function statementRows(D) {
+    return D.rows.map(function (x) { return [day(x.t), x.what, x.method || '', x.ref || '', x.out ? rs(x.out) : '', x.inn ? rs(x.inn) : '', rs(x.balance)]; });
+  }
+  function statementName(D) { return 'statement-' + D.dealer.dealer_id + '-' + (D.period === 'year' ? D.label.replace('Year ', 'year-') : D.label.replace('Month ', '')); }
+  async function statementPdf(D) {
+    await loadLib('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js');
+    await loadLib('https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js');
+    var doc = new window.jspdf.jsPDF({ unit: 'pt', format: 'a4' });
+    doc.setFontSize(15); doc.text('ConFixed Buildochem - Customer Statement', 40, 40);
+    doc.setFontSize(10); doc.text(asciiText(D.dealer.shop_name + ' (' + D.dealer.name + ', ' + D.dealer.dealer_id + ')'), 40, 58);
+    doc.text(asciiText('Period: ' + D.label), 40, 72);
+    doc.autoTable({ startY: 84, head: [['Opening', 'Bills out (Rs.)', 'Received in (Rs.)', 'Closing (Rs.)']], body: [[rs(D.opening), rs(D.totalOut), rs(D.totalIn), rs(D.closing)]], styles: { fontSize: 10 }, headStyles: { fillColor: [0, 153, 153] }, margin: { left: 40, right: 40 } });
+    doc.autoTable({ startY: doc.lastAutoTable.finalY + 14, head: [['Date', 'Details', 'Mode', 'Reference', 'Out (Rs.)', 'In (Rs.)', 'Balance (Rs.)']],
+      body: statementRows(D).map(function (r) { return r.map(asciiText); }), styles: { fontSize: 8 }, headStyles: { fillColor: [0, 153, 153] }, margin: { left: 40, right: 40 } });
+    doc.setFontSize(8); doc.text('This is an auto-generated statement. No signature is required.', 40, doc.internal.pageSize.getHeight() - 20);
+    doc.save(statementName(D) + '.pdf');
+  }
+  async function statementXlsx(D) {
+    await loadLib('https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js');
+    var aoa = [['Customer', D.dealer.shop_name, D.dealer.dealer_id], ['Period', D.label], [], ['Opening', D.opening], ['Bills out', D.totalOut], ['Received in', D.totalIn], ['Closing', D.closing], [],
+      ['Date', 'Details', 'Mode', 'Reference', 'Out', 'In', 'Balance']].concat(D.rows.map(function (x) { return [day(x.t), x.what, x.method || '', x.ref || '', x.out || '', x.inn || '', x.balance]; }));
+    var wb = window.XLSX.utils.book_new(); window.XLSX.utils.book_append_sheet(wb, window.XLSX.utils.aoa_to_sheet(aoa), 'Statement');
+    window.XLSX.writeFile(wb, statementName(D) + '.xlsx');
+  }
+  function statementCsv(D) {
+    var q = function (v) { return '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"'; };
+    var lines = [['Date', 'Details', 'Mode', 'Reference', 'Out', 'In', 'Balance']].concat(D.rows.map(function (x) { return [day(x.t), x.what, x.method || '', x.ref || '', x.out || '', x.inn || '', x.balance]; }));
+    var blob = new Blob(['\uFEFF' + lines.map(function (r) { return r.map(q).join(','); }).join('\n')], { type: 'text/csv;charset=utf-8' });
+    var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = statementName(D) + '.csv'; a.click();
+  }
+  async function statementPrint(D, preview) {
+    var rows = D.rows.map(function (x) { return '<tr><td>' + day(x.t) + '</td><td>' + esc(x.what) + '</td><td>' + esc(x.method || '') + '</td><td class="n">' + (x.out ? rs(x.out) : '') + '</td><td class="n">' + (x.inn ? rs(x.inn) : '') + '</td><td class="n">' + rs(x.balance) + '</td></tr>'; }).join('');
+    printHtml('<!DOCTYPE html><html><head><meta charset="utf-8"><title>Statement</title>' + PRINT_CSS + '</head><body>' +
+      '<div class="top"><div><img src="' + LOGO + '" style="height:52px" alt="ConFixed"><div class="muted">ConFixed Buildochem</div></div><div style="text-align:right"><h2 style="margin:0">STATEMENT</h2><div class="muted">' + esc(D.label) + '</div></div></div>' +
+      '<div style="margin-top:12px"><b>' + esc(D.dealer.shop_name) + '</b><div>' + esc(D.dealer.name) + ' \u00B7 ' + esc(D.dealer.phone) + ' \u00B7 ' + esc(D.dealer.dealer_id) + '</div></div>' +
+      '<table><tr><th>Date</th><th>Details</th><th>Mode</th><th class="n">Out</th><th class="n">In</th><th class="n">Balance</th></tr><tr><td colspan="5"><i>Opening balance</i></td><td class="n">' + rs(D.opening) + '</td></tr>' + rows + '</table>' +
+      '<table class="tot"><tr><td>Bills out</td><td class="n">' + rs(D.totalOut) + '</td></tr><tr><td>Received in</td><td class="n">' + rs(D.totalIn) + '</td></tr><tr><td class="big">Closing balance</td><td class="n big">' + rs(D.closing) + '</td></tr></table>' +
+      '<p class="foot">This is an auto-generated statement. No signature is required.</p></body></html>', preview);
+  }
+
+  async function viewStatement() {
+    var S = st.stmt || (st.stmt = { dealerId: '', period: 'month', month: '', year: '', data: null });
+    var now = new Date(Date.now() + 330 * 60000);
+    if (!S.month) S.month = now.toISOString().slice(0, 7);
+    if (!S.year) S.year = String(now.getUTCFullYear());
+    var c = h('section', 'page');
+    var back = h('button', 'link', '\u2190 Customers'); back.onclick = function () { st.tab = 'customers'; render(); }; c.appendChild(back);
+    c.appendChild(h('h3', '', 'Customer transactions'));
+    var cust = h('select'); cust.appendChild(new Option('Choose customer', ''));
+    st.dealers.forEach(function (d) { cust.appendChild(new Option(d.shop_name + ' (' + d.name + ')', d.dealer_id)); });
+    cust.value = S.dealerId; cust.onchange = function () { S.dealerId = cust.value; S.data = null; render(); };
+    c.appendChild(h('label', 'label', 'Customer')); c.appendChild(cust);
+    var pc = h('div', 'chips'); [['month', 'Monthly'], ['year', 'Yearly']].forEach(function (p) { pc.appendChild(chip(p[1], S.period === p[0], function () { S.period = p[0]; S.data = null; render(); })); }); c.appendChild(pc);
+    if (S.period === 'month') { var mi = h('input'); mi.type = 'month'; mi.value = S.month; mi.onchange = function () { S.month = mi.value; S.data = null; render(); }; c.appendChild(mi); }
+    else { var yi = h('input'); yi.type = 'number'; yi.min = 2024; yi.max = 2100; yi.value = S.year; yi.onchange = function () { S.year = yi.value; S.data = null; render(); }; c.appendChild(yi); }
+    if (!S.dealerId) { c.appendChild(h('p', 'muted empty', 'Choose a customer to see their transactions.')); return c; }
+    if (!S.data) {
+      var q = '/api/admin/customer-ledger?dealer=' + encodeURIComponent(S.dealerId) + '&period=' + S.period + (S.period === 'month' ? '&month=' + S.month : '&year=' + S.year);
+      var r = await api('GET', q); if (!r.ok) { c.appendChild(h('p', 'muted empty', r.data.error || 'Could not load.')); return c; }
+      S.data = r.data;
+    }
+    var D = S.data;
+    var grid = h('div', 'card'); [['Opening', D.opening], ['Bills out', D.totalOut], ['Received in', D.totalIn], ['Closing', D.closing]].forEach(function (x) { var row = h('div', 'row'); row.appendChild(h('span', 'muted', x[0])); row.appendChild(h('b', 'amt', money(x[1]))); grid.appendChild(row); }); c.appendChild(grid);
+    c.appendChild(h('h3', '', D.label));
+    if (!D.rows.length) c.appendChild(h('p', 'muted empty', 'No bills or payments in this period.'));
+    D.rows.forEach(function (x) {
+      var card = h('div', 'card'); var top = h('div', 'row'); top.appendChild(h('b', '', x.what)); top.appendChild(h('span', x.inn ? 'pos' : 'neg', x.inn ? 'In ' + money(x.inn) : 'Out ' + money(x.out))); card.appendChild(top);
+      card.appendChild(h('div', 'row muted', [day(x.t), x.method, x.ref].filter(Boolean).join(' \u00B7 ') + ' \u00B7 Balance ' + money(x.balance))); c.appendChild(card);
+    });
+    var dl = h('div', 'acts'); dl.style.flexWrap = 'wrap';
+    var bPdf = h('button', 'primary', 'Download PDF'); bPdf.onclick = function () { statementPdf(D).catch(function (e) { toast(e.message, true); }); };
+    var bXls = h('button', 'ghost', 'Excel'); bXls.onclick = function () { statementXlsx(D).catch(function (e) { toast(e.message, true); }); };
+    var bCsv = h('button', 'ghost', 'CSV'); bCsv.onclick = function () { statementCsv(D); };
+    var bPr = h('button', 'ghost', 'Preview'); bPr.onclick = function () { statementPrint(D, true); };
+    var bPt = h('button', 'ghost', 'Print'); bPt.onclick = function () { statementPrint(D, false); };
+    dl.appendChild(bPdf); dl.appendChild(bXls); dl.appendChild(bCsv); dl.appendChild(bPr); dl.appendChild(bPt); c.appendChild(dl);
+    return c;
+  }
+
   async function render() {
     var root = $('#root'); root.innerHTML = '';
     if (!st.token) return root.appendChild(viewLogin());
     try {
       var r = await api('GET', '/api/admin/stock'); st.items = r.data.items || [];
       var d = await api('GET', '/api/admin/dealers?status=all'); st.dealers = (d.data.dealers || []).filter(function (x) { return x.status === 'active'; });
-      var view = st.tab === 'bills' ? await viewBills() : st.tab === 'new' ? await viewNew() : st.tab === 'customers' ? await viewCustomers() : st.tab === 'items' ? await viewItems() : await viewPayments();
+      var view = st.tab === 'statement' ? await viewStatement() : st.tab === 'bills' ? await viewBills() : st.tab === 'new' ? await viewNew() : st.tab === 'customers' ? await viewCustomers() : st.tab === 'items' ? await viewItems() : await viewPayments();
       root.appendChild(shell(view));
     } catch (e) { root.appendChild(h('p', 'muted empty', e.message || 'Something went wrong.')); }
   }
