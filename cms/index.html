@@ -6,7 +6,7 @@
 <link rel="apple-touch-icon" href="/1796315458319.png">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="robots" content="noindex, nofollow">
-<title>Website Content | ConFixed (v10)</title>
+<title>Website Content | ConFixed (v11)</title>
 <style>
 :root{--teal:#009999;--teal-d:#007777;--black:#111;--bg:#f4f8f8;--red:#c0392b;--line:#e3eaea;--gray:#555}
 *{box-sizing:border-box;margin:0;padding:0}
@@ -457,28 +457,42 @@ window.P = (function () {
     draw();
   }
 
-  // ---------- Footer: brand, tagline, address, contacts and social links (shown on every public page) ----------
+  // ---------- Footer: brand, offices, contacts and social links (shown on every public page) ----------
   function footerTab(v) {
-    var F = {};
-    var fields = [['headerTeal', 'Header: highlighted part (teal box)', 'CON'], ['headerRest', 'Header: rest of the name', 'Fixed'], ['headerTagline', 'Header: tagline under the name', 'BUILD STRONGER | FINISH BETTER'], ['brand', 'Footer brand name', 'ConFixed'], ['tagline', 'Tagline (under the brand name)', 'Build Stronger, Finish Better'], ['address', 'Office address (one line per row)', ''],
+    var offices = [];
+    var fields = [['brand', 'Brand name', 'ConFixed'], ['tagline', 'Tagline (under the brand name)', 'Build Stronger, Finish Better'],
       ['phone', 'Phone number', '+91 8001513568'], ['email', 'Email', 'support@confixed.com'], ['whatsapp', 'WhatsApp number (digits, with country code)', '918001513568'],
       ['facebook', 'Facebook page link', ''], ['instagram', 'Instagram link', ''], ['youtube', 'YouTube link', ''], ['extraLine', 'Extra line (GSTIN, registration no., etc.)', ''],
       ['copyrightName', 'Copyright name', 'ConFixed Buildochem']];
-    var box = P.box('Header and footer content'), inputs = {};
-    fields.forEach(function (f) {
-      var inp = f[0] === 'address' ? el('textarea') : el('input'); inp.placeholder = f[2]; inputs[f[0]] = inp;
-      box.appendChild(el('label', '', f[1])); box.appendChild(inp);
-    });
-    var save = el('button', 'b', 'Save footer'); box.appendChild(save);
-    box.appendChild(el('p', 'note', 'These details appear in the footer of the home page, products, about, contact, careers and login pages. Changes show within about a minute.'));
-    v.appendChild(box);
-    function fill(d) { fields.forEach(function (f) { inputs[f[0]].value = d[f[0]] || ''; }); }
+    var box = P.box('Footer content'), inputs = {};
+    fields.forEach(function (f) { var inp = el('input'); inp.placeholder = f[2]; inputs[f[0]] = inp; box.appendChild(el('label', '', f[1])); box.appendChild(inp); });
+    var oBox = P.box('Offices (Head Office, Branch Office, etc.)'), oList = el('div'); oBox.appendChild(oList);
+    oBox.appendChild(el('p', 'note', 'Each office appears as its own block. Press Enter to start a new line inside an address.'));
+    var addO = el('button', 'b ghost', '+ Add office'); oBox.appendChild(addO);
+    function drawOffices() {
+      oList.innerHTML = '';
+      offices.forEach(function (o, i) {
+        var row = el('div', 'row'); row.style.display = 'block';
+        var lab = el('input'); lab.placeholder = 'Office type, e.g. Head Office or Branch Office'; lab.value = o.label; lab.oninput = function () { o.label = lab.value; };
+        var addr = el('textarea'); addr.placeholder = 'Address (press Enter for a new line)'; addr.value = o.address; addr.style.minHeight = '70px'; addr.oninput = function () { o.address = addr.value; };
+        var rm = el('button', 'b bad sm', 'Remove office'); rm.onclick = function () { offices.splice(i, 1); drawOffices(); };
+        row.appendChild(lab); row.appendChild(addr); row.appendChild(rm); oList.appendChild(row);
+      });
+      if (!offices.length) oList.appendChild(el('p', 'note', 'No office yet. Tap "+ Add office".'));
+    }
+    addO.onclick = function () { if (offices.length >= 6) return P.say('Maximum 6 offices.', false); offices.push({ label: offices.length ? 'Branch Office' : 'Head Office', address: '' }); drawOffices(); };
+    v.appendChild(box); v.appendChild(oBox);
+    var save = el('button', 'b', 'Save footer'); v.appendChild(save);
+    v.appendChild(el('p', 'note', 'Changes appear on the public site within about a minute.'));
+    function fill(d) { fields.forEach(function (f) { inputs[f[0]].value = d[f[0]] || ''; }); offices = (d.offices || []).map(function (o) { return { label: o.label, address: o.address }; }); drawOffices(); }
     save.onclick = async function () {
       var body = {}; fields.forEach(function (f) { body[f[0]] = inputs[f[0]].value; });
+      body.offices = offices.filter(function (o) { return (o.label || '').trim() || (o.address || '').trim(); });
       var r = await P.api('POST', '/api/admin/footer', { footer: body });
       r.ok ? (P.say('Footer saved.', true), fill(r.data.footer)) : P.say(r.data.error || 'Save failed', false);
     };
-    P.api('GET', '/api/admin/footer').then(function (r) { if (r.ok) { F = r.data.footer; fill(F); } });
+    P.api('GET', '/api/admin/footer').then(function (r) { if (r.ok) fill(r.data.footer); });
+    drawOffices();
   }
 
   P.init({ key: 'cf_cms', title: 'Website Content', verify: '/api/admin/products',
