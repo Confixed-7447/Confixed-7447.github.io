@@ -60,11 +60,24 @@ export async function onRequest({ request, env, next }) {
   if (path === '/robots.txt' || path === '/sitemap.xml') return special(path, url, await getSeo(env));
   if (path.startsWith('/api/')) return next();
   const slug = slugOf(path);
-  if (!Object.prototype.hasOwnProperty.call(PAGES, slug)) return next();
   const res = await next();
   if (res.status !== 200 || !(res.headers.get('content-type') || '').includes('text/html')) return res;
-  try {
-    const seo = await getSeo(env);
-    return seo && seo.pages ? await rewrite(res.clone(), seo, slug, url) : res;
-  } catch (e) { return res; }
+  let out = res;
+  if (Object.prototype.hasOwnProperty.call(PAGES, slug)) {
+    try { const seo = await getSeo(env); if (seo && seo.pages) out = await rewrite(res.clone(), seo, slug, url); } catch (e) { out = res; }
+  }
+  // every public page loads the editable footer (admin pages are excluded)
+  if (!/^\/(cms|billing|loyalty|admin)(\/|\.html|$)/.test(path)) {
+    try { out = await addFooterScript(out); } catch (e) { /* keep the page as it is */ }
+  }
+  return out;
+}
+
+async function addFooterScript(res) {
+  const text = await res.text();
+  if (text.includes('/footer.js') || text.indexOf('</body>') < 0) return new Response(text, { status: res.status, headers: res.headers });
+  const k = text.lastIndexOf('</body>');
+  const html = text.slice(0, k) + '<script src="/footer.js" defer></script>\n' + text.slice(k);
+  const h = new Headers(res.headers); h.delete('content-length'); h.delete('etag');
+  return new Response(html, { status: res.status, headers: h });
 }
