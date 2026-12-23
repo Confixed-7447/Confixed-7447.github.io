@@ -2054,6 +2054,7 @@ async function footerContent(env) {
   const r = await env.DB.prepare("SELECT v FROM site_content WHERE k = 'footer'").first();
   let saved = {}; try { saved = r ? JSON.parse(r.v) : {}; } catch (e) { saved = {}; }
   const out = {}; Object.keys(FOOTER_DEFAULT).forEach((k) => { out[k] = saved[k] != null ? String(saved[k]) : FOOTER_DEFAULT[k]; });
+  out.offices = Array.isArray(saved.offices) ? saved.offices.map((o) => ({ label: String(o.label || ''), address: String(o.address || '') })) : (saved.address ? [{ label: 'Head Office', address: String(saved.address) }] : []);
   return out;
 }
 // GET /api/footer  (public)
@@ -2070,6 +2071,10 @@ async function adminFooterSave({ request, env }) {
   if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
   const b = (await readJson(request, 20000)) || {}, src = b.footer || {}, clean2 = {};
   Object.keys(FOOTER_LIMITS).forEach((k) => { clean2[k] = String(src[k] == null ? FOOTER_DEFAULT[k] : src[k]).replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, FOOTER_LIMITS[k]); });
+  delete clean2.address;
+  // offices: a list of { label, address }; address keeps its line breaks
+  clean2.offices = (Array.isArray(src.offices) ? src.offices : []).slice(0, 6).map((o) => ({
+    label: clean(String((o && o.label) || ''), 40), address: String((o && o.address) || '').replace(/\r/g, '').replace(/[\u0000-\u0009\u000b\u000c\u000e-\u001f]/g, ' ').split('\n').map((x) => x.trim()).join('\n').trim().slice(0, 300) })).filter((o) => o.label || o.address);
   if (clean2.email && !/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(clean2.email)) return json({ error: 'Enter a valid email address.' }, 400);
   if (clean2.whatsapp && !/^\d{8,15}$/.test(clean2.whatsapp)) return json({ error: 'WhatsApp number: digits only with country code, e.g. 918001513568.' }, 400);
   await env.DB.prepare("INSERT INTO site_content (k, v, updated_at) VALUES ('footer', ?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v, updated_at = excluded.updated_at")
