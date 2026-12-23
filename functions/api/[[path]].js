@@ -107,7 +107,7 @@ function isAdmin(request, env) {
   if (!h.startsWith('Bearer ')) return false;
   const t = h.slice(7);
   const path = new URL(request.url).pathname.replace(/\/+$/, '');
-  const cms = /^\/api\/admin\/(products|upload-image|email|site|seo|gallery)/.test(path);           // website-content endpoints
+  const cms = /^\/api\/admin\/(products|upload-image|email|site|seo|gallery|footer)/.test(path);           // website-content endpoints
   const readProducts = request.method === 'GET' && path === '/api/admin/products'; // loyalty may read the product list
   const ok = (v) => !!v && safeEqual(t, v);
   return ok(env.ADMIN_TOKEN) || (cms && ok(env.CMS_ADMIN_TOKEN)) || ((!cms || readProducts) && ok(env.LOYALTY_ADMIN_TOKEN));
@@ -397,7 +397,9 @@ async function adminList({ request, env }) {
     `SELECT d.dealer_id, d.name, d.phone, d.shop_name, d.address, d.status, d.created_at, d.approved_at,
        COALESCE((SELECT SUM(points) FROM points_ledger l WHERE l.dealer_id = d.dealer_id), 0) AS balance,
        COALESCE((SELECT SUM(points) FROM points_ledger l WHERE l.dealer_id = d.dealer_id AND l.type = 'scan'), 0) AS lifetime,
-       COALESCE((SELECT SUM(z.amount_inr) FROM prizes z WHERE z.redeemed_by = d.dealer_id AND z.status = 'redeemed'), 0) AS cash_paid
+       COALESCE((SELECT SUM(z.amount_inr) FROM prizes z WHERE z.redeemed_by = d.dealer_id AND z.status = 'redeemed'), 0) AS cash_paid,
+       (SELECT COALESCE(SUM(i.total - i.paid), 0) FROM invoices i WHERE i.dealer_id = d.dealer_id AND i.status IN ('unpaid','part')) AS outstanding,
+       (SELECT COUNT(*) FROM invoices i WHERE i.dealer_id = d.dealer_id AND i.status != 'void') AS bill_count
      FROM dealers d WHERE (?1 = 'all' OR d.status = ?1)
        AND (d.name LIKE ?2 OR d.phone LIKE ?2 OR d.shop_name LIKE ?2 OR d.dealer_id LIKE ?2)
      ORDER BY d.created_at DESC LIMIT 300`).bind(status, q).all();
@@ -1531,7 +1533,7 @@ async function adminClaimAct({ request, env }) {
   return json({ error: 'action must be fulfil or reject.' }, 400);
 }
 
-const REWARD_HANDLERS = new Set([adminCustomerLedger, adminInvoiceNumber, adminPaymentLog, adminStockList, adminStockSave, adminStockMove, adminInvoiceCreate, adminInvoiceList, adminInvoiceGet, adminInvoicePay, adminInvoiceVoid, adminDealerAccount, adminDealerCredit, adminLedger, handleGallery, adminGalleryGet, adminGallerySave, adminPaymentHistory, handleCashClaims, handleCashClaimCreate, adminCashClaimList, adminCashClaimAct, handleClaimCreate, handleMyClaims, adminPayoutClaimList, adminPayoutClaimAct, handleMyPayouts, adminPrizePayouts, adminPrizeSettle, adminCashPayouts, handleManualPayout, adminPayouts, adminPayoutDealer, adminReceiptCreate, adminReceipts, adminReceipt, adminReceiptCancel, handlePrize, adminBatchAct, adminDealerProfile, adminSeoGet, adminSeoSave, adminSeoReset, handleSite, adminSiteGet, adminSiteSave, adminSiteReset, adminList, adminOverview, adminBatches, adminEmailSend, adminEmailLog, handleCatalog, handleImage, adminSeed, adminUploadImage, adminReport, handleClaim, adminClaimsList, adminClaimAct, handleScan, handleSummary, handleRedeem, adminProductsList, adminProductSave,
+const REWARD_HANDLERS = new Set([handleFooter, adminFooterGet, adminFooterSave, adminCustomerLedger, adminInvoiceNumber, adminPaymentLog, adminStockList, adminStockSave, adminStockMove, adminInvoiceCreate, adminInvoiceList, adminInvoiceGet, adminInvoicePay, adminInvoiceVoid, adminDealerAccount, adminDealerCredit, adminLedger, handleGallery, adminGalleryGet, adminGallerySave, adminPaymentHistory, handleCashClaims, handleCashClaimCreate, adminCashClaimList, adminCashClaimAct, handleClaimCreate, handleMyClaims, adminPayoutClaimList, adminPayoutClaimAct, handleMyPayouts, adminPrizePayouts, adminPrizeSettle, adminCashPayouts, handleManualPayout, adminPayouts, adminPayoutDealer, adminReceiptCreate, adminReceipts, adminReceipt, adminReceiptCancel, handlePrize, adminBatchAct, adminDealerProfile, adminSeoGet, adminSeoSave, adminSeoReset, handleSite, adminSiteGet, adminSiteSave, adminSiteReset, adminList, adminOverview, adminBatches, adminEmailSend, adminEmailLog, handleCatalog, handleImage, adminSeed, adminUploadImage, adminReport, handleClaim, adminClaimsList, adminClaimAct, handleScan, handleSummary, handleRedeem, adminProductsList, adminProductSave,
   adminGenerate, adminRedemptionsList, adminRedemptionAct, adminMilestonesList, adminMilestoneSave]);
 
 // ---------- Landing page content (editable from the CMS module) ----------
@@ -2044,6 +2046,37 @@ async function adminCustomerLedger({ request, env }) {
   return json({ dealer: d, label, period: sp.get('period') === 'year' ? 'year' : 'month', opening, totalOut: r2(rows.reduce((a, x) => a + x.out, 0)), totalIn: r2(rows.reduce((a, x) => a + x.inn, 0)), closing: run, rows });
 }
 
+// ---------- Footer (editable from the Website card) ----------
+const FOOTER_DEFAULT = { brand: 'ConFixed', tagline: 'Build Stronger, Finish Better', copyrightName: 'ConFixed Buildochem',
+  address: '', email: 'support@confixed.com', phone: '+91 8001513568', whatsapp: '918001513568', facebook: '', instagram: '', youtube: '', extraLine: '', headerTeal: 'CON', headerRest: 'Fixed', headerTagline: 'BUILD STRONGER | FINISH BETTER' };
+const FOOTER_LIMITS = { brand: 60, tagline: 120, copyrightName: 80, address: 300, email: 120, phone: 40, whatsapp: 20, facebook: 200, instagram: 200, youtube: 200, extraLine: 200, headerTeal: 20, headerRest: 40, headerTagline: 80 };
+async function footerContent(env) {
+  const r = await env.DB.prepare("SELECT v FROM site_content WHERE k = 'footer'").first();
+  let saved = {}; try { saved = r ? JSON.parse(r.v) : {}; } catch (e) { saved = {}; }
+  const out = {}; Object.keys(FOOTER_DEFAULT).forEach((k) => { out[k] = saved[k] != null ? String(saved[k]) : FOOTER_DEFAULT[k]; });
+  return out;
+}
+// GET /api/footer  (public)
+async function handleFooter({ env }) {
+  return json({ footer: await footerContent(env) }, 200, { 'Cache-Control': 'no-cache' });
+}
+// GET /api/admin/footer
+async function adminFooterGet({ request, env }) {
+  if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
+  return json({ footer: await footerContent(env) });
+}
+// POST /api/admin/footer { footer: {...} }
+async function adminFooterSave({ request, env }) {
+  if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
+  const b = (await readJson(request, 20000)) || {}, src = b.footer || {}, clean2 = {};
+  Object.keys(FOOTER_LIMITS).forEach((k) => { clean2[k] = String(src[k] == null ? FOOTER_DEFAULT[k] : src[k]).replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, FOOTER_LIMITS[k]); });
+  if (clean2.email && !/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(clean2.email)) return json({ error: 'Enter a valid email address.' }, 400);
+  if (clean2.whatsapp && !/^\d{8,15}$/.test(clean2.whatsapp)) return json({ error: 'WhatsApp number: digits only with country code, e.g. 918001513568.' }, 400);
+  await env.DB.prepare("INSERT INTO site_content (k, v, updated_at) VALUES ('footer', ?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v, updated_at = excluded.updated_at")
+    .bind(JSON.stringify(clean2), Date.now()).run();
+  return json({ success: true, footer: clean2 });
+}
+
 // ---------- Router ----------
 async function handlePing({ env }) {
   // Shows only true/false, never the secret values. Use it to check your setup.
@@ -2075,6 +2108,7 @@ async function handlePing({ env }) {
     paymentModes: Object.keys(PAY_MODES),
     invoiceCancelAndRename: true,
     customerLedger: true,
+    footerEditor: true,
     gallery: true,
     paymentHistory: true,
     claimMinInr: claimMinInr(env),
@@ -2117,6 +2151,9 @@ const ROUTES = {
   'POST /api/admin/invoices/void': adminInvoiceVoid,
   'POST /api/admin/invoices/number': adminInvoiceNumber,
   'GET /api/admin/customer-ledger': adminCustomerLedger,
+  'GET /api/footer': handleFooter,
+  'GET /api/admin/footer': adminFooterGet,
+  'POST /api/admin/footer': adminFooterSave,
   'GET /api/admin/dealer-account': adminDealerAccount,
   'POST /api/admin/dealer-account': adminDealerCredit,
   'GET /api/admin/ledger': adminLedger,
