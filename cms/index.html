@@ -6,7 +6,7 @@
 <link rel="apple-touch-icon" href="/1796315458319.png">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="robots" content="noindex, nofollow">
-<title>Website Content | ConFixed (v8)</title>
+<title>Website Content | ConFixed (v10)</title>
 <style>
 :root{--teal:#009999;--teal-d:#007777;--black:#111;--bg:#f4f8f8;--red:#c0392b;--line:#e3eaea;--gray:#555}
 *{box-sizing:border-box;margin:0;padding:0}
@@ -125,7 +125,7 @@ window.P = (function () {
     view.innerHTML = ''; view.appendChild(el('h1', '', tb.label)); var c = el('div'); view.appendChild(c); tb.render(c); // fresh container per visit
   }
   function init(c) { cfg = c; token = sessionStorage.getItem(c.key) || ''; token ? start() : showLogin(); }
-  return { init: init, api: api, el: el, $: $, n: n, inr: inr, date: date, say: say, table: table, cards: cards, box: box, csv: csv, download: download, loadScript: loadScript };
+  return { init: init, refresh: function () { if (view) route(); }, api: api, el: el, $: $, n: n, inr: inr, date: date, say: say, table: table, cards: cards, box: box, csv: csv, download: download, loadScript: loadScript };
 })();
 ;
 // Website Content module: Overview, Products (add / edit / photos), Email.
@@ -457,8 +457,32 @@ window.P = (function () {
     draw();
   }
 
+  // ---------- Footer: brand, tagline, address, contacts and social links (shown on every public page) ----------
+  function footerTab(v) {
+    var F = {};
+    var fields = [['headerTeal', 'Header: highlighted part (teal box)', 'CON'], ['headerRest', 'Header: rest of the name', 'Fixed'], ['headerTagline', 'Header: tagline under the name', 'BUILD STRONGER | FINISH BETTER'], ['brand', 'Footer brand name', 'ConFixed'], ['tagline', 'Tagline (under the brand name)', 'Build Stronger, Finish Better'], ['address', 'Office address (one line per row)', ''],
+      ['phone', 'Phone number', '+91 8001513568'], ['email', 'Email', 'support@confixed.com'], ['whatsapp', 'WhatsApp number (digits, with country code)', '918001513568'],
+      ['facebook', 'Facebook page link', ''], ['instagram', 'Instagram link', ''], ['youtube', 'YouTube link', ''], ['extraLine', 'Extra line (GSTIN, registration no., etc.)', ''],
+      ['copyrightName', 'Copyright name', 'ConFixed Buildochem']];
+    var box = P.box('Header and footer content'), inputs = {};
+    fields.forEach(function (f) {
+      var inp = f[0] === 'address' ? el('textarea') : el('input'); inp.placeholder = f[2]; inputs[f[0]] = inp;
+      box.appendChild(el('label', '', f[1])); box.appendChild(inp);
+    });
+    var save = el('button', 'b', 'Save footer'); box.appendChild(save);
+    box.appendChild(el('p', 'note', 'These details appear in the footer of the home page, products, about, contact, careers and login pages. Changes show within about a minute.'));
+    v.appendChild(box);
+    function fill(d) { fields.forEach(function (f) { inputs[f[0]].value = d[f[0]] || ''; }); }
+    save.onclick = async function () {
+      var body = {}; fields.forEach(function (f) { body[f[0]] = inputs[f[0]].value; });
+      var r = await P.api('POST', '/api/admin/footer', { footer: body });
+      r.ok ? (P.say('Footer saved.', true), fill(r.data.footer)) : P.say(r.data.error || 'Save failed', false);
+    };
+    P.api('GET', '/api/admin/footer').then(function (r) { if (r.ok) { F = r.data.footer; fill(F); } });
+  }
+
   P.init({ key: 'cf_cms', title: 'Website Content', verify: '/api/admin/products',
-    tabs: [{ id: 'overview', label: 'Overview', render: overview }, { id: 'landing', label: 'Landing Page', render: landing }, { id: 'seo', label: 'SEO', render: seo }, { id: 'gallery', label: 'Gallery', render: gallery }, { id: 'products', label: 'Products', render: products }, { id: 'email', label: 'Email', render: email }] });
+    tabs: [{ id: 'overview', label: 'Overview', render: overview }, { id: 'landing', label: 'Landing Page', render: landing }, { id: 'seo', label: 'SEO', render: seo }, { id: 'gallery', label: 'Gallery', render: gallery }, { id: 'footer', label: 'Footer', render: footerTab }, { id: 'products', label: 'Products', render: products }, { id: 'email', label: 'Email', render: email }] });
 })();
 </script>
 </body>
