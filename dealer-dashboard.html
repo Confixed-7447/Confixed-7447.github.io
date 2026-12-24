@@ -63,17 +63,55 @@ video{width:100%;max-height:300px;background:#000;border-radius:8px;display:none
 .subtabs.pts{background:#e3f4f4}.subtabs.pts .subtab{color:#005c5c}.subtabs.pts .subtab.on{background:#009999;color:#fff}
 .ledger td.pos{color:#0a7a4a;font-weight:700}.ledger td.neg{color:#b03a2e;font-weight:700}
 @media (max-width:520px){.tab{flex:1 1 100%}.panel-cash{padding:.6rem;border-radius:14px}}
+.acct{position:relative}
+.acct>button{font:inherit;font-weight:700;border:1px solid #cfdcdc;background:#fff;color:#111;border-radius:10px;padding:8px 12px;cursor:pointer}
+.acct-menu{display:none;position:absolute;right:0;top:calc(100% + 6px);min-width:170px;background:#fff;border:1px solid #e3ecec;border-radius:12px;box-shadow:0 10px 26px rgba(0,0,0,.14);overflow:hidden;z-index:20}
+.acct-menu.open{display:block}
+.acct-menu button,.acct-menu a{display:block;width:100%;text-align:left;padding:11px 14px;border:0;background:#fff;color:#111;font:inherit;font-weight:600;text-decoration:none;cursor:pointer}
+.acct-menu button:hover,.acct-menu a:hover{background:#eef6f6}
+.acct-sheet{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:40;align-items:flex-end;justify-content:center}
+.acct-box{width:100%;max-width:560px;max-height:92vh;overflow:auto;background:#fff;border-radius:18px 18px 0 0;padding:16px 18px 26px}
+.acct-head{display:flex;justify-content:space-between;align-items:center;font-size:18px;margin-bottom:6px}
+.acct-head button{border:0;background:#eef3f3;border-radius:50%;width:32px;height:32px;cursor:pointer}
+.acct-box input,.acct-box textarea{width:100%;padding:11px;border:1px solid #cfdcdc;border-radius:10px;font:inherit;margin-bottom:6px}
+.acct-box label{display:block;font-weight:600;font-size:13px;color:#5b6868;margin-top:10px}
+.doc-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.doc{border:1px solid #e3ecec;border-radius:12px;padding:10px;background:#fbfdfd}
+.doc b{display:block;margin-bottom:6px;font-size:14px}
+.doc img{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:8px;display:block;margin-bottom:6px}
+.doc-empty{height:90px;display:flex;align-items:center;justify-content:center;background:#eef3f3;border-radius:8px;color:#5b6868;font-size:13px;margin-bottom:6px}
+.doc input[type=file]{width:100%;font-size:12px}
 </style>
 </head>
 <body>
 <header>
   <img src="file_000000000f1882128d5e4441aa72ca8b.png" alt="ConFixed" onerror="this.style.display='none'">
-  <a href="#" id="logout">Logout</a>
+  <div class="acct">
+    <button id="acctBtn" type="button">&#9776; <span id="acctName">My account</span></button>
+    <div class="acct-menu" id="acctMenu">
+      <button type="button" id="openAcct">My account</button>
+      <a href="#" id="logout">Logout</a>
+    </div>
+  </div>
 </header>
 <div class="hero"><h1>Dealer Dashboard</h1><p id="welcome">Loading your account&hellip;</p></div>
 <div class="wrap">
   <div class="note err" id="pageErr"></div>
   <div id="content" class="loading">Loading&hellip;</div>
+</div>
+<div class="acct-sheet" id="acctSheet" style="display:none">
+  <div class="acct-box">
+    <div class="acct-head"><b>My account</b><button type="button" id="acctClose">&#10005;</button></div>
+    <p class="hint" id="acctId"></p>
+    <label for="apShop">Shop name</label><input id="apShop">
+    <label for="apAddr">Shop address</label><textarea id="apAddr" rows="3"></textarea>
+    <label for="apUpi">UPI ID</label><input id="apUpi" placeholder="yourshop@bank">
+    <button class="btn" id="apSave" type="button">Save details</button>
+    <h3 style="margin-top:18px">Documents</h3>
+    <p class="hint">Upload clear photos. ConFixed checks them before approval.</p>
+    <div id="docGrid" class="doc-grid"></div>
+    <div class="note" id="acctNote"></div>
+  </div>
 </div>
 <div class="toast" id="toast"></div>
 
@@ -400,6 +438,59 @@ video{width:100%;max-height:300px;background:#000;border-radius:8px;display:none
   }
 
   $('logout').onclick = async function (e) { e.preventDefault(); try { await fetch('/api/logout', { method: 'POST', credentials: 'same-origin' }); } catch (x) {} location.href = 'dealer-login.html'; };
+
+  // ---------- Account menu, My account, documents ----------
+  var acctBtn = $('acctBtn'), acctMenu = $('acctMenu');
+  acctBtn.onclick = function (e) { e.stopPropagation(); acctMenu.classList.toggle('open'); };
+  document.addEventListener('click', function () { acctMenu.classList.remove('open'); });
+  $('openAcct').onclick = function () { acctMenu.classList.remove('open'); openAccount(); };
+  $('acctClose').onclick = function () { $('acctSheet').style.display = 'none'; };
+  function shrinkImage(file) {
+    return new Promise(function (res, rej) {
+      var img = new Image(), u = URL.createObjectURL(file);
+      img.onload = function () {
+        var s = Math.min(1, 1000 / Math.max(img.width, img.height)), d = '';
+        for (var k = 0; k < 6; k++) {
+          var c = document.createElement('canvas'); c.width = Math.round(img.width * s); c.height = Math.round(img.height * s);
+          var x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(img, 0, 0, c.width, c.height);
+          d = c.toDataURL('image/jpeg', 0.85); if (d.length <= 520000) break; s *= 0.8;
+        }
+        URL.revokeObjectURL(u); res(d);
+      };
+      img.onerror = function () { rej(new Error('bad image')); }; img.src = u;
+    });
+  }
+  async function openAccount() { $('acctSheet').style.display = 'flex'; await loadAccount(); }
+  async function loadAccount() {
+    var r = await api('GET', '/api/rewards/profile');
+    if (!r.ok) return note('acctNote', r.data.error || 'Could not load your account.', false);
+    var p = r.data.profile;
+    $('apShop').value = p.shopName || ''; $('apAddr').value = p.address || ''; $('apUpi').value = p.upiId || '';
+    $('acctId').textContent = p.dealerId + ' \u00B7 ' + p.phone; $('acctName').textContent = p.shopName || 'My account';
+    drawDocs(r.data.documents, r.data.kinds);
+  }
+  function drawDocs(docs, kinds) {
+    var g = $('docGrid'); g.innerHTML = '';
+    Object.keys(kinds).forEach(function (k) {
+      var d = docs.filter(function (x) { return x.kind === k; })[0];
+      var card = el('div', 'doc'); card.appendChild(el('b', '', kinds[k]));
+      if (d) { var im = el('img'); im.src = d.image; im.alt = kinds[k]; card.appendChild(im); } else card.appendChild(el('div', 'doc-empty', 'Not uploaded yet'));
+      var inp = el('input'); inp.type = 'file'; inp.accept = 'image/jpeg,image/png,image/webp';
+      inp.onchange = async function () {
+        var f = inp.files[0]; if (!f) return;
+        try {
+          var data = await shrinkImage(f);
+          var r2 = await api('POST', '/api/rewards/documents', { kind: k, dataUrl: data });
+          if (r2.status === 201) { note('acctNote', kinds[k] + ' uploaded.', true); loadAccount(); } else note('acctNote', r2.data.error || 'Upload failed.', false);
+        } catch (e) { note('acctNote', 'Could not read that photo. Try another.', false); }
+      };
+      card.appendChild(inp); g.appendChild(card);
+    });
+  }
+  $('apSave').onclick = async function () {
+    var r = await api('POST', '/api/rewards/profile', { shopName: $('apShop').value, address: $('apAddr').value, upiId: $('apUpi').value });
+    if (r.ok) { note('acctNote', 'Saved.', true); loadAccount(); } else note('acctNote', r.data.error || 'Could not save.', false);
+  };
 
   // a coupon QR opened this page as /dealer-dashboard?c=CODE: remember it, then add it after loading
   var pendingCode = null;
