@@ -454,6 +454,7 @@ async function ensureRewards(env) {
     `CREATE TABLE IF NOT EXISTS milestone_claims (dealer_id TEXT NOT NULL, milestone_id INTEGER NOT NULL, points INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','fulfilled','rejected')), admin_note TEXT, created_at INTEGER NOT NULL, processed_at INTEGER, PRIMARY KEY (dealer_id, milestone_id))`,
     `CREATE TABLE IF NOT EXISTS scan_limits (dealer_id TEXT PRIMARY KEY, fails INTEGER NOT NULL, window_start INTEGER NOT NULL, locked_until INTEGER NOT NULL DEFAULT 0)`,
     `CREATE TABLE IF NOT EXISTS app_meta (k TEXT PRIMARY KEY, v TEXT)`,
+    `CREATE TABLE IF NOT EXISTS dealer_documents (dealer_id TEXT NOT NULL, kind TEXT NOT NULL, image_id TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY (dealer_id, kind))`,
     `CREATE TABLE IF NOT EXISTS stock_items (id INTEGER PRIMARY KEY AUTOINCREMENT, sku TEXT NOT NULL UNIQUE, name TEXT NOT NULL, unit TEXT NOT NULL DEFAULT 'pcs', qty REAL NOT NULL DEFAULT 0 CHECK (qty >= 0), price_inr REAL NOT NULL DEFAULT 0, reorder_level REAL NOT NULL DEFAULT 0, created_at INTEGER NOT NULL)`,
     `CREATE TABLE IF NOT EXISTS stock_moves (id INTEGER PRIMARY KEY AUTOINCREMENT, item_id INTEGER NOT NULL, change REAL NOT NULL, reason TEXT NOT NULL, ref TEXT, note TEXT, created_at INTEGER NOT NULL)`,
     `CREATE INDEX IF NOT EXISTS idx_stock_moves_item ON stock_moves(item_id, created_at)`,
@@ -495,6 +496,7 @@ async function ensureRewards(env) {
   if (!ilCols.includes('gst_rate')) await env.DB.prepare('ALTER TABLE invoice_lines ADD COLUMN gst_rate REAL NOT NULL DEFAULT 0').run();
   if (!ilCols.includes('tax')) await env.DB.prepare('ALTER TABLE invoice_lines ADD COLUMN tax REAL NOT NULL DEFAULT 0').run();
   const dCols = (await env.DB.prepare('PRAGMA table_info(dealers)').all()).results.map((r) => r.name);
+  if (!dCols.includes('upi_id')) await env.DB.prepare('ALTER TABLE dealers ADD COLUMN upi_id TEXT').run();
   if (!dCols.includes('credit_limit')) await env.DB.prepare('ALTER TABLE dealers ADD COLUMN credit_limit REAL NOT NULL DEFAULT 0').run();
   if (!cHave.includes('batch_id')) await env.DB.prepare('ALTER TABLE coupons ADD COLUMN batch_id TEXT').run();
   await env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_coupons_batch ON coupons(batch_id)').run();
@@ -738,6 +740,7 @@ async function referencedImageIds(env) {
   const grab = (txt) => { for (const m of String(txt || '').matchAll(/[a-f0-9]{24}/g)) ids.add(m[0]); };
   (await env.DB.prepare('SELECT image_id FROM products WHERE image_id IS NOT NULL').all()).results.forEach((r) => grab(r.image_id));
   (await env.DB.prepare('SELECT v FROM site_content').all()).results.forEach((r) => grab(r.v));
+  (await env.DB.prepare('SELECT image_id FROM dealer_documents').all()).results.forEach((r) => grab(r.image_id));
   return ids;
 }
 // Deletes only photos that are older than an hour AND not referenced anywhere.
@@ -1533,7 +1536,7 @@ async function adminClaimAct({ request, env }) {
   return json({ error: 'action must be fulfil or reject.' }, 400);
 }
 
-const REWARD_HANDLERS = new Set([handleFooter, adminFooterGet, adminFooterSave, adminCustomerLedger, adminInvoiceNumber, adminPaymentLog, adminStockList, adminStockSave, adminStockMove, adminInvoiceCreate, adminInvoiceList, adminInvoiceGet, adminInvoicePay, adminInvoiceVoid, adminDealerAccount, adminDealerCredit, adminLedger, handleGallery, adminGalleryGet, adminGallerySave, adminPaymentHistory, handleCashClaims, handleCashClaimCreate, adminCashClaimList, adminCashClaimAct, handleClaimCreate, handleMyClaims, adminPayoutClaimList, adminPayoutClaimAct, handleMyPayouts, adminPrizePayouts, adminPrizeSettle, adminCashPayouts, handleManualPayout, adminPayouts, adminPayoutDealer, adminReceiptCreate, adminReceipts, adminReceipt, adminReceiptCancel, handlePrize, adminBatchAct, adminDealerProfile, adminSeoGet, adminSeoSave, adminSeoReset, handleSite, adminSiteGet, adminSiteSave, adminSiteReset, adminList, adminOverview, adminBatches, adminEmailSend, adminEmailLog, handleCatalog, handleImage, adminSeed, adminUploadImage, adminReport, handleClaim, adminClaimsList, adminClaimAct, handleScan, handleSummary, handleRedeem, adminProductsList, adminProductSave,
+const REWARD_HANDLERS = new Set([handleMyProfile, handleMyProfileSave, handleMyDocument, adminDealerDocs, handleFooter, adminFooterGet, adminFooterSave, adminCustomerLedger, adminInvoiceNumber, adminPaymentLog, adminStockList, adminStockSave, adminStockMove, adminInvoiceCreate, adminInvoiceList, adminInvoiceGet, adminInvoicePay, adminInvoiceVoid, adminDealerAccount, adminDealerCredit, adminLedger, handleGallery, adminGalleryGet, adminGallerySave, adminPaymentHistory, handleCashClaims, handleCashClaimCreate, adminCashClaimList, adminCashClaimAct, handleClaimCreate, handleMyClaims, adminPayoutClaimList, adminPayoutClaimAct, handleMyPayouts, adminPrizePayouts, adminPrizeSettle, adminCashPayouts, handleManualPayout, adminPayouts, adminPayoutDealer, adminReceiptCreate, adminReceipts, adminReceipt, adminReceiptCancel, handlePrize, adminBatchAct, adminDealerProfile, adminSeoGet, adminSeoSave, adminSeoReset, handleSite, adminSiteGet, adminSiteSave, adminSiteReset, adminList, adminOverview, adminBatches, adminEmailSend, adminEmailLog, handleCatalog, handleImage, adminSeed, adminUploadImage, adminReport, handleClaim, adminClaimsList, adminClaimAct, handleScan, handleSummary, handleRedeem, adminProductsList, adminProductSave,
   adminGenerate, adminRedemptionsList, adminRedemptionAct, adminMilestonesList, adminMilestoneSave]);
 
 // ---------- Landing page content (editable from the CMS module) ----------
@@ -2082,6 +2085,62 @@ async function adminFooterSave({ request, env }) {
   return json({ success: true, footer: clean2 });
 }
 
+// ---------- Dealer profile and documents (PAN, selfie, shop photo, UPI) ----------
+const DOC_KINDS = { pan: 'PAN card', selfie: 'Selfie', shop: 'Shop photo', upi_qr: 'UPI QR / screenshot' };
+const UPI_RE = /^[a-zA-Z0-9._-]{2,256}@[a-zA-Z]{2,64}$/;
+async function dealerDocs(env, id) {
+  const { results } = await env.DB.prepare('SELECT kind, image_id, created_at FROM dealer_documents WHERE dealer_id = ?').bind(id).all();
+  return results.map((x) => ({ kind: x.kind, label: DOC_KINDS[x.kind] || x.kind, image: '/api/image?id=' + x.image_id, createdAt: x.created_at }));
+}
+// GET /api/rewards/profile
+async function handleMyProfile({ request, env }) {
+  const dealer = await authDealer(request, env);
+  if (!dealer) return json({ error: 'Please log in.' }, 401);
+  const d = await env.DB.prepare('SELECT dealer_id, name, phone, shop_name, address, upi_id FROM dealers WHERE dealer_id = ?').bind(dealer.dealer_id).first();
+  return json({ profile: { dealerId: d.dealer_id, name: d.name, phone: d.phone, shopName: d.shop_name, address: d.address, upiId: d.upi_id || '' }, documents: await dealerDocs(env, d.dealer_id), kinds: DOC_KINDS });
+}
+// POST /api/rewards/profile { shopName, address, upiId }
+async function handleMyProfileSave({ request, env }) {
+  const dealer = await authDealer(request, env);
+  if (!dealer) return json({ error: 'Please log in.' }, 401);
+  const b = (await readJson(request)) || {};
+  const shop = clean(b.shopName, 120), address = clean(b.address, 300), upi = clean(b.upiId, 256);
+  if (shop.length < 2) return json({ error: 'Enter the shop name.' }, 400);
+  if (address.length < 10) return json({ error: 'Enter the full shop address.' }, 400);
+  if (upi && !UPI_RE.test(upi)) return json({ error: 'UPI ID must look like name@bank (e.g. shop@upi).' }, 400);
+  await env.DB.prepare('UPDATE dealers SET shop_name = ?, address = ?, upi_id = ? WHERE dealer_id = ?').bind(shop, address, upi || null, dealer.dealer_id).run();
+  return json({ success: true });
+}
+// POST /api/rewards/documents { kind, dataUrl }  -> one photo per kind; a new upload replaces the old one
+async function handleMyDocument({ request, env }) {
+  const dealer = await authDealer(request, env);
+  if (!dealer) return json({ error: 'Please log in.' }, 401);
+  const b = await readJson(request, 700000);
+  const kind = String((b && b.kind) || '');
+  if (!DOC_KINDS[kind]) return json({ error: 'Unknown document type.' }, 400);
+  const m = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/.exec(String((b && b.dataUrl) || ''));
+  if (!m) return json({ error: 'Upload a JPG, PNG or WebP photo.' }, 400);
+  if (m[2].length > 550000) return json({ error: 'Photo is too large. Use a smaller photo.' }, 413);
+  const bytes = Uint8Array.from(atob(m[2]), (c) => c.charCodeAt(0));
+  const ok = (m[1] === 'image/jpeg' && bytes[0] === 0xff && bytes[1] === 0xd8) || (m[1] === 'image/png' && bytes[0] === 0x89 && bytes[1] === 0x50) || (m[1] === 'image/webp' && bytes[0] === 0x52 && bytes[8] === 0x57);
+  if (!ok) return json({ error: 'That file is not a valid image.' }, 400);
+  const imgId = randomHex(12);
+  const now = Date.now();
+  await env.DB.batch([
+    env.DB.prepare('INSERT INTO product_images (id, mime, data, created_at) VALUES (?, ?, ?, ?)').bind(imgId, m[1], m[2], now),
+    env.DB.prepare('INSERT INTO dealer_documents (dealer_id, kind, image_id, created_at) VALUES (?, ?, ?, ?) ON CONFLICT(dealer_id, kind) DO UPDATE SET image_id = excluded.image_id, created_at = excluded.created_at').bind(dealer.dealer_id, kind, imgId, now),
+  ]);
+  return json({ success: true, kind, image: '/api/image?id=' + imgId }, 201);
+}
+// GET /api/admin/dealer-docs?dealer=CF-XXXXXX  (loyalty or CMS admin token)
+async function adminDealerDocs({ request, env }) {
+  if (!isAdmin(request, env)) return json({ error: 'Unauthorized.' }, 401);
+  const id = clean(new URL(request.url).searchParams.get('dealer') || '', 20).toUpperCase();
+  const d = await env.DB.prepare('SELECT dealer_id, name, shop_name, phone, address, upi_id FROM dealers WHERE dealer_id = ?').bind(id).first();
+  if (!d) return json({ error: 'Customer not found.' }, 404);
+  return json({ dealer: d, upiId: d.upi_id || '', documents: await dealerDocs(env, id) });
+}
+
 // ---------- Router ----------
 async function handlePing({ env }) {
   // Shows only true/false, never the secret values. Use it to check your setup.
@@ -2114,6 +2173,7 @@ async function handlePing({ env }) {
     invoiceCancelAndRename: true,
     customerLedger: true,
     footerEditor: true,
+    dealerDocuments: true,
     gallery: true,
     paymentHistory: true,
     claimMinInr: claimMinInr(env),
@@ -2157,6 +2217,10 @@ const ROUTES = {
   'POST /api/admin/invoices/number': adminInvoiceNumber,
   'GET /api/admin/customer-ledger': adminCustomerLedger,
   'GET /api/footer': handleFooter,
+  'GET /api/rewards/profile': handleMyProfile,
+  'POST /api/rewards/profile': handleMyProfileSave,
+  'POST /api/rewards/documents': handleMyDocument,
+  'GET /api/admin/dealer-docs': adminDealerDocs,
   'GET /api/admin/footer': adminFooterGet,
   'POST /api/admin/footer': adminFooterSave,
   'GET /api/admin/dealer-account': adminDealerAccount,
