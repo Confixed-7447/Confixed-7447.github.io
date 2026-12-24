@@ -73,6 +73,8 @@ input,select{width:100%;padding:12px;border:1px solid #cfdcdc;border-radius:12px
 .qty-in{width:72px;text-align:center;font-weight:700;padding:6px;margin:0;border-radius:10px}
 
 .bal-due{margin-top:6px;color:#b03a2e;font-weight:700;font-size:14px}.bal-ok{margin-top:6px;color:#17703c;font-weight:700;font-size:14px}
+
+.doc-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:6px}.doc-cell{border:1px solid #e3ecec;border-radius:12px;padding:8px}.doc-img{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:8px;margin-top:6px;cursor:pointer}
 </style>
 </head>
 <body>
@@ -304,6 +306,21 @@ input,select{width:100%;padding:12px;border:1px solid #cfdcdc;border-radius:12px
     body.appendChild(h('p', 'label', 'Unpaid bills'));
     if (!a.activeOrders.length) body.appendChild(h('p', 'muted', 'No unpaid bills.'));
     a.activeOrders.forEach(function (x) { body.appendChild(h('p', '', x.invoice_no + ' \u00B7 due ' + money(x.total - x.paid))); });
+    var dr = await api('GET', '/api/admin/dealer-docs?dealer=' + encodeURIComponent(d.dealer_id));
+    if (dr.ok) {
+      body.appendChild(h('p', 'label', 'UPI ID'));
+      body.appendChild(h('div', 'bal-ok', dr.data.upiId || 'Not added'));
+      body.appendChild(h('p', 'label', 'Documents'));
+      var grid = h('div', 'doc-grid');
+      ['pan', 'selfie', 'shop', 'upi_qr'].forEach(function (k) {
+        var doc = dr.data.documents.filter(function (x) { return x.kind === k; })[0];
+        var cell = h('div', 'doc-cell'); cell.appendChild(h('div', 'muted', { pan: 'PAN card', selfie: 'Selfie', shop: 'Shop photo', upi_qr: 'UPI QR' }[k]));
+        if (doc) { var im = h('img', 'doc-img'); im.src = doc.image; im.alt = k; im.onclick = function () { window.open(doc.image, '_blank'); }; cell.appendChild(im); }
+        else cell.appendChild(h('div', 'muted', 'Not uploaded'));
+        grid.appendChild(cell);
+      });
+      body.appendChild(grid);
+    }
     var tx = h('button', 'ghost', 'View transactions'); tx.onclick = function () { s.close(); st.stmt = { dealerId: d.dealer_id, period: 'month', month: '', year: '', data: null }; st.tab = 'statement'; render(); }; body.appendChild(tx);
     var nb = h('button', 'primary', 'New bill for this customer'); nb.onclick = function () { s.close(); st.dealerId = d.dealer_id; st.cart = []; st.tab = 'new'; render(); }; body.appendChild(nb);
     var lim = h('input'); lim.type = 'number'; lim.value = d.credit_limit; lim.placeholder = 'Credit limit (0 = no limit)'; body.appendChild(h('p', 'label', 'Credit limit')); body.appendChild(lim);
